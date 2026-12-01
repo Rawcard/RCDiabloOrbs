@@ -1,3 +1,12 @@
+# RC Diablo Orbs 2.1.9.1
+
+- **WoW Forever and Retail:** no more "blocked from an action only available to the Blizzard UI" popup. The addon used to move the Blizzard player frame off screen and take its scripts away; on the modern UI that frame belongs to Edit Mode, and touching it upset the Blizzard UI. It's now only faded out and made click-through.
+- **WoW Forever and Retail:** the orbs now start a little higher up, above the modern action bars instead of behind them. Shift+drag them wherever you like; the game remembers the spot.
+- **Battle Rez panel:** with it switched off (or with nobody dead), it no longer sits invisible on screen blocking mouse clicks, so turning with the mouse works there again. Out of combat it's really hidden now; it's only put back (invisible) as combat starts while you're in a group.
+- **Power bar:** combo points now show as 5 separate bars, not 4 (the 5th was drawn on top of the 1st).
+- **Power bar:** it's drawn above the Angel and Demon artwork, so the artwork no longer covers part of it.
+- Options: `/rcm` (or `/rcdiablo`, `/diabloorbs`) or the minimap button.
+
 # RC Diablo Orbs 2.1.9.0
 
 - **WoW Forever and Retail:** fixed the "GetDebuffDataByIndex(): Auras cannot be accessed when secret" error spam in combat. The game now refuses to let addons read your target's debuffs during a fight; the DoT tracker shows nothing then instead of erroring, and picks up again out of combat.

@@ -83,6 +83,10 @@ RC32_IS_CATA_OR_LATER = RC32_TOC_VERSION >= 40000
 -- Uses MenuUtil on Dragonflight UI, ToggleDropDownMenu on Classic
 -- Unit menu system
 local RC32_IS_RETAIL = RC32_TOC_VERSION >= 100000
+-- WoW Forever reports a 1.x interface number but runs the modern (Retail
+-- style) UI: Edit Mode, protected unit frames, action bars drawn higher up.
+RC32_MODERN_UI = RC32_IS_RETAIL or issecretvalue ~= nil or EditModeManagerFrame ~= nil
+
 
 if not ToggleDropDownMenu then
     ToggleDropDownMenu = function() end
@@ -763,9 +767,29 @@ local function retryPlayerFrameAfterCombat(show)
 	end)
 end
 
+-- Modern UI (Retail, WoW Forever): the player frame belongs to Edit Mode.
+-- Moving it or taking its scripts away taints the Blizzard UI, and the game
+-- then blocks something and says the addon is interfering. There it's only
+-- faded out and made click-through; nothing else is touched.
+local function handlePlayerFrameModern(show)
+	if not PlayerFrame then return end
+	C_Timer.After(0, function()
+		if InCombatLockdown() then
+			retryPlayerFrameAfterCombat(show)
+			return
+		end
+		PlayerFrame:SetAlpha(show and 1 or 0)
+		PlayerFrame:EnableMouse(show and true or false)
+	end)
+end
+
 function handlePlayerFrame(show)
 	if InCombatLockdown() then
 		retryPlayerFrameAfterCombat(show)
+		return
+	end
+	if RC32_MODERN_UI then
+		handlePlayerFrameModern(show)
 		return
 	end
 	if show then
@@ -2278,7 +2302,9 @@ local function CreateSegmentedPowerTracker(parentOrb, numSegments, orbSize)
 	local tracker = CreateFrame("Frame", "RC32SegmentedPowerTracker", parentOrb)
 	tracker:SetSize(trackerSize, trackerSize)
 	tracker:SetPoint("CENTER", parentOrb, "CENTER", 0, 0)
-	tracker:SetFrameLevel(parentOrb:GetFrameLevel() + 1)
+	-- above the Angel/Demon artwork (MEDIUM), so the artwork never covers the bars
+	tracker:SetFrameStrata("MEDIUM")
+	tracker:SetFrameLevel(parentOrb:GetFrameLevel() + 20)
 	
 	tracker.segments = {}
 	tracker.backdropSegments = {}
@@ -2297,13 +2323,29 @@ local function CreateSegmentedPowerTracker(parentOrb, numSegments, orbSize)
 	-- For classes with 3, 4, or 5 segments, we map them appropriately
 	-- Texture 1 = leftmost (10 o'clock area), Texture 4 = rightmost (2 o'clock area)
 	
+	-- The 4 textures sit at -45, -15, 15 and 45 degrees (0 = top, 30 apart).
+	-- Any count is laid out 30 degrees apart around the top: each segment uses
+	-- the nearest texture, turned the rest of the way (5 combo points = 5 bars).
+	local TEX_CENTER = { -45, -15, 15, 45 }
+	tracker.offsets = {}
+	local texFor = {}
+	for i = 1, numSegments do
+		local want = (i - (numSegments + 1) / 2) * 30
+		local best, bestD = 1, 999
+		for t = 1, 4 do
+			local d = math.abs(TEX_CENTER[t] - want)
+			if d < bestD then best, bestD = t, d end
+		end
+		texFor[i] = best
+		tracker.offsets[i] = want - TEX_CENTER[best]
+	end
+
 	-- Create backdrop segments (grey, always visible)
 	for i = 1, numSegments do
 		local backdrop = tracker:CreateTexture(nil, "BACKGROUND")
 		backdrop:SetSize(trackerSize, trackerSize)
 		backdrop:SetPoint("CENTER", tracker, "CENTER", 0, 0)
-		-- Use modulo to cycle through available textures if more than 4 segments
-		local texIndex = ((i - 1) % 4) + 1
+		local texIndex = texFor[i]
 		backdrop:SetTexture("Interface\\AddOns\\RCDiabloOrbs\\images\\ember_segment_"..texIndex..".tga")
 		backdrop:SetVertexColor(0.3, 0.3, 0.3, 0.6)  -- Grey, semi-transparent
 		backdrop:Show()  -- Always visible
@@ -2315,8 +2357,7 @@ local function CreateSegmentedPowerTracker(parentOrb, numSegments, orbSize)
 		local segment = tracker:CreateTexture(nil, "ARTWORK")
 		segment:SetSize(trackerSize, trackerSize)
 		segment:SetPoint("CENTER", tracker, "CENTER", 0, 0)
-		-- Use modulo to cycle through available textures if more than 4 segments
-		local texIndex = ((i - 1) % 4) + 1
+		local texIndex = texFor[i]
 		segment:SetTexture("Interface\\AddOns\\RCDiabloOrbs\\images\\ember_segment_"..texIndex..".tga")
 		-- Use the health orb's class color
 		segment:SetVertexColor(r, g, b, 1)
@@ -2370,12 +2411,13 @@ local function CreateSegmentedPowerTracker(parentOrb, numSegments, orbSize)
 		self.baseRotation = degrees
 		-- WoW's SetRotation uses radians, positive = counter-clockwise
 		-- So we negate to make positive degrees = clockwise
-		local radians = -math.rad(degrees)
 		for i = 1, self.numSegments do
+			local radians = -math.rad(degrees + (self.offsets[i] or 0))
 			self.segments[i]:SetRotation(radians)
 			self.backdropSegments[i]:SetRotation(radians)
 		end
 	end
+	tracker:SetRotation(0)
 	
 	tracker:Show()
 	return tracker
@@ -3282,8 +3324,12 @@ function InitializeManaOrbOptionsDropDown()
 end
 
 --alloc the orbs and assign them to the health/mana orb variables, make them both movable from the get-go for testing
-healthOrb = CreateOrb(nil,"RC32_HealthOrb",defaultOrbSize,defaultTextures.healthOrb.fill,defaultTextures.healthOrb.rotation,-250,0,"BOTTOM",monitorHealth)
-manaOrb = CreateOrb(nil,"RC32_ManaOrb",defaultOrbSize,defaultTextures.manaOrb.fill,defaultTextures.manaOrb.rotation,250,0,"BOTTOM",monitorPower)
+-- The modern UI (Retail, WoW Forever) has its action bars higher up the
+-- screen: the orbs start above them instead of behind them. Once you move
+-- the orbs (Shift+drag), the game remembers where you put them.
+local orbStartY = RC32_MODERN_UI and 150 or 0
+healthOrb = CreateOrb(nil,"RC32_HealthOrb",defaultOrbSize,defaultTextures.healthOrb.fill,defaultTextures.healthOrb.rotation,-250,orbStartY,"BOTTOM",monitorHealth)
+manaOrb = CreateOrb(nil,"RC32_ManaOrb",defaultOrbSize,defaultTextures.manaOrb.fill,defaultTextures.manaOrb.rotation,250,orbStartY,"BOTTOM",monitorPower)
 petOrb = CreatePetOrb(healthOrb,"RC32_PetOrb",87,-95,70,nil)
 powerFrame = nil
 
@@ -4075,18 +4121,59 @@ do
 		-- Pure alpha-based visibility (panel & buttons stay Shown() forever, alpha hides).
 		-- Required because Hide/Show are protected on secure buttons in combat,
 		-- and the panel (which has secure children) inherits this restriction.
+		-- The panel holds secure buttons, so in combat it can't be shown or
+		-- hidden, only faded (alpha). A faded frame still catches the mouse,
+		-- though: out of combat it's really hidden, so it never blocks clicks
+		-- (turning with the mouse) where it would be. It's shown again, faded,
+		-- as combat starts, only while you're in a group with Battle Rez on.
 		local function safePanelShow()
 			panel:SetAlpha(1)
+			if not InCombatLockdown() then
+				panel:Show()
+			end
 		end
 		local function safePanelHide()
 			panel:SetAlpha(0)
+			if not InCombatLockdown() then
+				panel:Hide()
+			end
 		end
 		local function safeShowBtn(btn)
 			btn:SetAlpha(1)
+			if not InCombatLockdown() then
+				btn:Show()
+			end
 		end
 		local function safeHideBtn(btn)
 			btn:SetAlpha(0)
 			btn.unit = nil
+			if not InCombatLockdown() then
+				btn:Hide()
+			end
+		end
+		-- entering combat: arm the panel (faded) so a death can show it
+		function RC32_ArmBattleRez()
+			if InCombatLockdown() or brData().enabled == false then
+				return
+			end
+			if not (IsInGroup and IsInGroup()) then
+				return
+			end
+			local inRaid = IsInRaid and IsInRaid()
+			local prefix = inRaid and "raid" or "party"
+			local any = false
+			for i = 1, MAX_SLOTS do
+				local btn = buttons[i]
+				if btn and UnitExists(prefix .. i) and not UnitIsUnit(prefix .. i, "player") then
+					btn:Show()
+					any = true
+				elseif btn and not btn.unit then
+					btn:Hide()
+				end
+			end
+			if any then
+				panel:Show()
+			end
 		end
 		for i = 1, MAX_SLOTS do
 			local btn = CreateFrame("Button", "RC32RezBtn"..i, panel, "SecureActionButtonTemplate")
@@ -4344,6 +4431,9 @@ do
 		-- it is an error there); the OnUpdate scan below catches deaths anyway.
 		pcall(ef.RegisterEvent, ef, "COMBAT_LOG_EVENT_UNFILTERED")
 		ef:SetScript("OnEvent", function(self, event, ...)
+			if event == "PLAYER_REGEN_DISABLED" and RC32_ArmBattleRez then
+				RC32_ArmBattleRez()
+			end
 			-- Combat ended: apply any position change we had to skip while locked down.
 			if event == "PLAYER_REGEN_ENABLED" and RC32_battleRezPosPending then
 				RC32_battleRezPosPending = false
@@ -4934,3 +5024,5 @@ end
 --setup the slash command stuff, hide the GUI
 SlashCmdList["RCM"] = CommandFunc;
 SLASH_RCM1 = "/rcm";
+SLASH_RCM2 = "/rcdiablo";
+SLASH_RCM3 = "/diabloorbs";
