@@ -305,8 +305,10 @@ update(0.1)
 if FLAVOR == "forever" or FLAVOR == "retail" then
 	if #PlayerFrame.pts > 0 then error(FLAVOR .. ": the addon moved PlayerFrame (taints the Blizzard UI)") end
 	if PlayerFrame.scripts.OnEvent == nil and PlayerFrame.scriptsTouched then error(FLAVOR .. ": PlayerFrame scripts removed") end
-	if RC32_HealthOrb and RC32_HealthOrb:GetFrameStrata() ~= "MEDIUM" then
-		error(FLAVOR .. ": orbs not raised above the modern UI (strata " .. tostring(RC32_HealthOrb:GetFrameStrata()) .. ")")
+	-- the orbs start above the modern action bars, not behind them
+	local p = RC32_HealthOrb and RC32_HealthOrb.pts[1]
+	if not p or (p[#p] or 0) < 100 then
+		error(FLAVOR .. ": the orbs start behind the action bars (y " .. tostring(p and p[#p]) .. ")")
 	end
 end
 -- 5 combo points: 5 separate bars (30 degrees apart), not 4

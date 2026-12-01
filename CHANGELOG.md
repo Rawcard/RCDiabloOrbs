@@ -1,7 +1,7 @@
 # RC Diablo Orbs 2.1.9.1
 
 - **WoW Forever and Retail:** no more "blocked from an action only available to the Blizzard UI" popup. The addon used to move the Blizzard player frame off screen and take its scripts away; on the modern UI that frame belongs to Edit Mode, and touching it upset the Blizzard UI. It's now only faded out and made click-through.
-- **WoW Forever and Retail:** the orbs, their artwork and the power bar are drawn one layer higher, so they sit on top of the modern action bars instead of behind them.
+- **WoW Forever and Retail:** the orbs now start a little higher up, above the modern action bars instead of behind them. Shift+drag them wherever you like; the game remembers the spot.
 - **Battle Rez panel:** with it switched off (or with nobody dead), it no longer sits invisible on screen blocking mouse clicks, so turning with the mouse works there again. Out of combat it's really hidden now; it's only put back (invisible) as combat starts while you're in a group.
 - **Power bar:** combo points now show as 5 separate bars, not 4 (the 5th was drawn on top of the 1st).
 - **Power bar:** it's drawn above the Angel and Demon artwork, so the artwork no longer covers part of it.

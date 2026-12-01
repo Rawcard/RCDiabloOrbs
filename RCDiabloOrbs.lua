@@ -87,15 +87,6 @@ local RC32_IS_RETAIL = RC32_TOC_VERSION >= 100000
 -- style) UI: Edit Mode, protected unit frames, action bars drawn higher up.
 RC32_MODERN_UI = RC32_IS_RETAIL or issecretvalue ~= nil or EditModeManagerFrame ~= nil
 
--- The modern UI draws its action bars and unit frames one layer higher, so
--- the orbs (and their artwork) go up one layer there too, to stay on top.
-local STRATA_UP = { BACKGROUND = "LOW", LOW = "MEDIUM", MEDIUM = "HIGH", HIGH = "DIALOG" }
-function RC32_Strata(s)
-	if RC32_MODERN_UI then
-		return STRATA_UP[s] or s
-	end
-	return s
-end
 
 if not ToggleDropDownMenu then
     ToggleDropDownMenu = function() end
@@ -1608,7 +1599,7 @@ end
 
 local function CreateGlow(orb)
 	local glow = CreateFrame("PlayerModel",nil, orb)
-	glow:SetFrameStrata(RC32_Strata("BACKGROUND"))
+	glow:SetFrameStrata("BACKGROUND")
 	glow:SetFrameLevel(5)
 	glow:SetAllPoints(orb)
 	RC32_SetGlowModel(glow)
@@ -1631,7 +1622,7 @@ local function CreateOrb(parent,name,size,fillTexture,galaxyTexture,offsetX,offs
 	orb = CreateFrame("Button",name,UIParent,"SecureUnitButtonTemplate")
 	orb:SetHeight(size)
 	orb:SetWidth(size)
-	orb:SetFrameStrata(RC32_Strata("LOW"))
+	orb:SetFrameStrata("LOW")
 	orb.bg = orb:CreateTexture(nil,"OVERLAY")
 	orb.bg:SetTexture(images .. "orb_gloss3.tga")
 	orb.bg:SetAllPoints(orb)
@@ -1643,7 +1634,7 @@ local function CreateOrb(parent,name,size,fillTexture,galaxyTexture,offsetX,offs
 	orb.filling:SetAlpha(1)
 	local orbGlossHolder = CreateFrame("Frame",nil,orb)
 	orbGlossHolder:SetAllPoints(orb)
-	orbGlossHolder:SetFrameStrata(RC32_Strata("BACKGROUND"))
+	orbGlossHolder:SetFrameStrata("BACKGROUND")
 	local orbGlossOverlay = orbGlossHolder:CreateTexture(nil,"BACKGROUND")
 	orbGlossOverlay:SetTexture(images .. "orb_gloss3.tga")
 	orbGlossOverlay:SetAllPoints(orbGlossHolder)
@@ -1656,7 +1647,7 @@ local function CreateOrb(parent,name,size,fillTexture,galaxyTexture,offsetX,offs
 	RC32_ClipGalaxies(orb)
 	orb:SetScript("OnUpdate",monitorFunc)
 	orb.fontHolder = CreateFrame("FRAME",nil,orb)
-	orb.fontHolder:SetFrameStrata(RC32_Strata("LOW"))
+	orb.fontHolder:SetFrameStrata("LOW")
 	orb.fontHolder:SetFrameLevel(orb:GetFrameLevel() + 5)
 	orb.fontHolder:SetAllPoints(orb)
 	orb.fontHolder:EnableMouse(false)
@@ -1807,7 +1798,7 @@ local function CreatePetOrb(parent,name,size,offsetX,offsetY,monitorFunc)
 	orb = CreateFrame("Button",name,parent,"SecureUnitButtonTemplate")
 	orb:SetHeight(size)
 	orb:SetWidth(size)
-	orb:SetFrameStrata(RC32_Strata("BACKGROUND"))
+	orb:SetFrameStrata("BACKGROUND")
 	orb.bg = orb:CreateTexture(nil,"OVERLAY")
 	orb.bg:SetTexture(images .. "orb_gloss3.tga")
 	orb.bg:SetAllPoints(orb)
@@ -1825,7 +1816,7 @@ local function CreatePetOrb(parent,name,size,offsetX,offsetY,monitorFunc)
 	orb.filling2:SetAlpha(1)
 	local orbGlossHolder = CreateFrame("Frame",nil,orb)
 	orbGlossHolder:SetAllPoints(orb)
-	orbGlossHolder:SetFrameStrata(RC32_Strata("LOW"))
+	orbGlossHolder:SetFrameStrata("LOW")
 	local orbGlossOverlay = orbGlossHolder:CreateTexture(nil,"BACKGROUND")
 	orbGlossOverlay:SetTexture(images .. "orb_gloss3.tga")
 	orbGlossOverlay:SetAllPoints(orbGlossHolder)
@@ -1845,7 +1836,7 @@ local function CreatePetOrb(parent,name,size,offsetX,offsetY,monitorFunc)
 	-- CreateGlow(orb)
 	
 	orb.fontHolder = CreateFrame("FRAME",nil,orb)
-	orb.fontHolder:SetFrameStrata(RC32_Strata("LOW"))
+	orb.fontHolder:SetFrameStrata("LOW")
 	orb.fontHolder:SetFrameLevel(orb:GetFrameLevel() + 5)
 	orb.fontHolder:SetAllPoints(orb)
 	orb.fontHolder:EnableMouse(false)
@@ -1925,7 +1916,7 @@ local function CreateXMLOrb(parent,name,size,fillTexture,galaxyTexture)
 	orb = CreateFrame("Button",name,parent,nil)
 	orb:SetHeight(size)
 	orb:SetWidth(size)
-	orb:SetFrameStrata(RC32_Strata("HIGH"))
+	orb:SetFrameStrata("HIGH")
 	orb.bg = orb:CreateTexture(nil,"OVERLAY")
 	orb.bg:SetTexture(images .. "orb_gloss3.tga")
 	orb.bg:SetAllPoints(orb)
@@ -1937,7 +1928,7 @@ local function CreateXMLOrb(parent,name,size,fillTexture,galaxyTexture)
 	orb.filling:SetAlpha(1)
 	local orbGlossHolder = CreateFrame("Frame",nil,orb)
 	orbGlossHolder:SetAllPoints(orb)
-	orbGlossHolder:SetFrameStrata(RC32_Strata("LOW"))
+	orbGlossHolder:SetFrameStrata("LOW")
 	local orbGlossOverlay = orbGlossHolder:CreateTexture(nil,"BACKGROUND")
 	orbGlossOverlay:SetTexture(images .. "orb_gloss3.tga")
 	orbGlossOverlay:SetAllPoints(orbGlossHolder)
@@ -1950,7 +1941,7 @@ local function CreateXMLOrb(parent,name,size,fillTexture,galaxyTexture)
 	
 	CreateGlow(orb)
 	orb.fontHolder = CreateFrame("FRAME",nil,orb)
-	orb.fontHolder:SetFrameStrata(RC32_Strata("LOW"))
+	orb.fontHolder:SetFrameStrata("LOW")
 	orb.fontHolder:SetFrameLevel(orb:GetFrameLevel() + 5)
 	orb.fontHolder:SetAllPoints(orb)
 	orb.fontHolder:EnableMouse(false)
@@ -1980,7 +1971,7 @@ local function addArtwork(file,orb,name,offsetX,offsetY,height,width)
 	art:SetPoint("CENTER",offsetX,offsetY)
 	art:SetHeight(height)
 	art:SetWidth(width)
-	art:SetFrameStrata(RC32_Strata("MEDIUM"))
+	art:SetFrameStrata("MEDIUM")
 	art.texture = art:CreateTexture(nil,"OVERLAY")
 	art.texture:SetTexture(file)
 	art.texture:SetAllPoints(art)
@@ -2312,7 +2303,7 @@ local function CreateSegmentedPowerTracker(parentOrb, numSegments, orbSize)
 	tracker:SetSize(trackerSize, trackerSize)
 	tracker:SetPoint("CENTER", parentOrb, "CENTER", 0, 0)
 	-- above the Angel/Demon artwork (MEDIUM), so the artwork never covers the bars
-	tracker:SetFrameStrata(RC32_Strata("MEDIUM"))
+	tracker:SetFrameStrata("MEDIUM")
 	tracker:SetFrameLevel(parentOrb:GetFrameLevel() + 20)
 	
 	tracker.segments = {}
@@ -2521,7 +2512,7 @@ end
 
 local function createPowerFrame(file,orb,name,offsetX,offsetY,height,width)
 	local powerFrame = CreateFrame("Frame","RC32"..name,orb)
-	powerFrame:SetFrameStrata(RC32_Strata("BACKGROUND"))
+	powerFrame:SetFrameStrata("BACKGROUND")
 	powerFrame:SetPoint("CENTER",offsetX,offsetY)
 	powerFrame:SetHeight(height)
 	powerFrame:SetWidth(width)
@@ -2546,7 +2537,7 @@ local function createPowerFrame(file,orb,name,offsetX,offsetY,height,width)
 	
 	--fontholder frame for animations
 	powerFrame.fontHolder = CreateFrame("Frame",nil,powerFrame)
-	powerFrame.fontHolder:SetFrameStrata(RC32_Strata("LOW"))
+	powerFrame.fontHolder:SetFrameStrata("LOW")
 	powerFrame.fontHolder:SetAllPoints(true)
 	
 	--text
@@ -3333,8 +3324,12 @@ function InitializeManaOrbOptionsDropDown()
 end
 
 --alloc the orbs and assign them to the health/mana orb variables, make them both movable from the get-go for testing
-healthOrb = CreateOrb(nil,"RC32_HealthOrb",defaultOrbSize,defaultTextures.healthOrb.fill,defaultTextures.healthOrb.rotation,-250,0,"BOTTOM",monitorHealth)
-manaOrb = CreateOrb(nil,"RC32_ManaOrb",defaultOrbSize,defaultTextures.manaOrb.fill,defaultTextures.manaOrb.rotation,250,0,"BOTTOM",monitorPower)
+-- The modern UI (Retail, WoW Forever) has its action bars higher up the
+-- screen: the orbs start above them instead of behind them. Once you move
+-- the orbs (Shift+drag), the game remembers where you put them.
+local orbStartY = RC32_MODERN_UI and 150 or 0
+healthOrb = CreateOrb(nil,"RC32_HealthOrb",defaultOrbSize,defaultTextures.healthOrb.fill,defaultTextures.healthOrb.rotation,-250,orbStartY,"BOTTOM",monitorHealth)
+manaOrb = CreateOrb(nil,"RC32_ManaOrb",defaultOrbSize,defaultTextures.manaOrb.fill,defaultTextures.manaOrb.rotation,250,orbStartY,"BOTTOM",monitorPower)
 petOrb = CreatePetOrb(healthOrb,"RC32_PetOrb",87,-95,70,nil)
 powerFrame = nil
 
