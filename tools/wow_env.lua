@@ -70,7 +70,8 @@ local function perm(name)
 		GetNumLines = function() return 0 end,
 		GetFont = function() return "Fonts\\FRIZQT__.TTF", 12, "" end,
 		CreateAnimationGroup = function() return perm("anim") end,
-		GetFrameStrata = function() return "MEDIUM" end,
+		GetFrameStrata = function(s) return s.strata or "MEDIUM" end,
+		SetFrameStrata = function(s, v) s.strata = v end,
 	}
 	setmetatable(o, { __index = function(t, k)
 		if known[k] then return known[k] end

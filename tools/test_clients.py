@@ -300,6 +300,34 @@ for _, k in ipairs(cmds) do
 end
 update(0.1)
 
+-- WoW Forever / Retail: the player frame (Edit Mode's) is only faded, never moved
+-- or stripped of its scripts (that taints the Blizzard UI)
+if FLAVOR == "forever" or FLAVOR == "retail" then
+	if #PlayerFrame.pts > 0 then error(FLAVOR .. ": the addon moved PlayerFrame (taints the Blizzard UI)") end
+	if PlayerFrame.scripts.OnEvent == nil and PlayerFrame.scriptsTouched then error(FLAVOR .. ": PlayerFrame scripts removed") end
+	if RC32_HealthOrb and RC32_HealthOrb:GetFrameStrata() ~= "MEDIUM" then
+		error(FLAVOR .. ": orbs not raised above the modern UI (strata " .. tostring(RC32_HealthOrb:GetFrameStrata()) .. ")")
+	end
+end
+-- 5 combo points: 5 separate bars (30 degrees apart), not 4
+if segmentedPowerTracker and segmentedPowerTracker.numSegments == 5 then
+	local seen = {}
+	for i = 1, 5 do
+		local tex = segmentedPowerTracker.segments[i].tex or segmentedPowerTracker.segments[i]:GetTexture()
+		local key = tostring(tex) .. "@" .. tostring(segmentedPowerTracker.offsets[i])
+		if seen[key] then error(FLAVOR .. ": combo point bar " .. i .. " sits on top of another") end
+		seen[key] = true
+	end
+end
+-- Battle Rez panel: out of combat with nobody dead it's really hidden (an
+-- invisible frame would still block mouse clicks where it sits)
+if RC32BattleRezPanel then
+	COMBAT = false
+	if SlashCmdList.RCREZ then SlashCmdList.RCREZ("hide") end
+	for i = 1, 3 do update(0.25) end
+	if RC32BattleRezPanel:IsShown() then error(FLAVOR .. ": Battle Rez panel invisible but still shown (blocks clicks)") end
+end
+
 local missing = {}
 for k in pairs(MISSING) do missing[#missing + 1] = k end
 table.sort(missing)
