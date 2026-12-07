@@ -244,6 +244,86 @@ function RC32_UnitPower(unit, powerType)
 	return math.floor(pct / 100 * mx + 0.5)
 end
 
+-- Combo points counted from your own casts, for when the game hides both the
+-- count and its percentage (WoW Forever in combat): a builder adds one, a
+-- finisher spends them all, a new target starts at 0. Spell names come from
+-- the game, so this works in every language.
+local RC32_comboModel = { cp = 0, guid = nil }
+local RC32_comboKind
+local RC32_COMBO_BUILDERS = {
+	1082, 1822, 5221, 6785, 9005, -- Claw, Rake, Shred, Ravage, Pounce
+	1752, 53, 1776, 703, 16511, 14278, 1833, -- Sinister Strike, Backstab, Gouge, Garrote, Hemorrhage, Ghostly Strike, Cheap Shot
+}
+local RC32_COMBO_FINISHERS = {
+	1079, 22568, -- Rip, Ferocious Bite
+	2098, 5171, 1943, 408, 8647, -- Eviscerate, Slice and Dice, Rupture, Kidney Shot, Expose Armor
+}
+-- WoW Forever's own and later builders/finishers, by English name
+local RC32_COMBO_NAMES = { ["Shank"] = 1, ["Mutilate"] = 1, ["Primal Bite"] = 1, ["Mangle"] = 1,
+	["Maim"] = 0, ["Savage Roar"] = 0, ["Envenom"] = 0 }
+
+local function RC32_SpellNameOf(id)
+	if C_Spell and C_Spell.GetSpellName then
+		local ok, n = pcall(C_Spell.GetSpellName, id)
+		if ok and type(n) == "string" and not RC32_Secret(n) then return n end
+	end
+	if GetSpellInfo then
+		local ok, n = pcall(GetSpellInfo, id)
+		if ok and type(n) == "string" and not RC32_Secret(n) then return n end
+	end
+	return nil
+end
+
+local function RC32_ComboKindOf(spellID)
+	if not RC32_comboKind then
+		RC32_comboKind = {}
+		for n, k in pairs(RC32_COMBO_NAMES) do RC32_comboKind[n] = k end
+		for _, id in ipairs(RC32_COMBO_BUILDERS) do
+			local n = RC32_SpellNameOf(id)
+			if n then RC32_comboKind[n] = 1 end
+		end
+		for _, id in ipairs(RC32_COMBO_FINISHERS) do
+			local n = RC32_SpellNameOf(id)
+			if n then RC32_comboKind[n] = 0 end
+		end
+	end
+	local n = RC32_SpellNameOf(spellID)
+	return n and RC32_comboKind[n]
+end
+
+local function RC32_TargetGUID()
+	local ok, g = pcall(UnitGUID, "target")
+	if ok and g ~= nil and not RC32_Secret(g) then return g end
+	return nil
+end
+
+function RC32_NoteComboCast(spellID)
+	if spellID == nil or RC32_Secret(spellID) then return end
+	local kind = RC32_ComboKindOf(spellID)
+	if kind == nil then return end
+	local g = RC32_TargetGUID()
+	if g ~= RC32_comboModel.guid then
+		RC32_comboModel.guid, RC32_comboModel.cp = g, 0
+	end
+	if kind == 1 then
+		RC32_comboModel.cp = math.min(5, RC32_comboModel.cp + 1)
+	else
+		RC32_comboModel.cp = 0
+	end
+end
+
+do
+	local f = CreateFrame("Frame")
+	if not (f.RegisterUnitEvent and pcall(f.RegisterUnitEvent, f, "UNIT_SPELLCAST_SUCCEEDED", "player")) then
+		f:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
+	end
+	f:SetScript("OnEvent", function(_, _, unit, _, spellID)
+		if unit == "player" then
+			RC32_NoteComboCast(spellID)
+		end
+	end)
+end
+
 -- combo points as a plain number on every client
 function RC32_ComboPoints()
 	local cp = GetComboPoints and GetComboPoints("player", "target")
@@ -253,11 +333,18 @@ function RC32_ComboPoints()
 		local curve = CurveConstants and CurveConstants.ScaleTo100
 		local ok, pct = false, nil
 		if UnitPowerPercent then ok, pct = pcall(UnitPowerPercent, "player", 4, false, curve) end
-		if not ok or type(pct) ~= "number" or RC32_Secret(pct) then return 0 end
-		if not curve then pct = pct * 100 end
-		return math.floor(pct / 100 * mx + 0.5)
+		if ok and type(pct) == "number" and not RC32_Secret(pct) then
+			if not curve then pct = pct * 100 end
+			return math.floor(pct / 100 * mx + 0.5)
+		end
+		-- the game hides the percentage too: count from your casts
+		if RC32_TargetGUID() ~= RC32_comboModel.guid then return 0 end
+		return RC32_comboModel.cp
 	end
-	return tonumber(cp) or 0
+	cp = tonumber(cp) or 0
+	-- readable: keep the cast count in step with the game
+	RC32_comboModel.cp, RC32_comboModel.guid = cp, RC32_TargetGUID()
+	return cp
 end
 
 -- Resolve the Shadow Orbs power index at runtime as a safety net: probe known

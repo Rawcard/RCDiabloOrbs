@@ -253,6 +253,23 @@ if SECRET_CLIENT then
 		end
 	end
 end
+-- combo points hidden along with their percentage (WoW Forever): counted from
+-- your casts (Sinister Strike builds, Eviscerate spends)
+if SECRET_CLIENT and (CLASS_FILE == "ROGUE" or CLASS_FILE == "DRUID") then
+	local savedPct = UnitPowerPercent
+	UnitPowerPercent = function() return NEWSECRET(40) end
+	local build, spend = 1752, 2098 -- Sinister Strike, Eviscerate
+	if CLASS_FILE == "DRUID" then build, spend = 1082, 22568 end -- Claw, Ferocious Bite
+	-- a readable count out of combat starts the model, then combat hides it
+	COMBAT = false; RC32_ComboPoints(); COMBAT = true
+	local start = RC32_ComboPoints()
+	for i = 1, 3 do fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-cp" .. i, build) end
+	local got = RC32_ComboPoints()
+	if got ~= math.min(5, start + 3) then error(FLAVOR .. ": combo points from casts: " .. tostring(got) .. ", should be " .. math.min(5, start + 3)) end
+	fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-cp9", spend)
+	if RC32_ComboPoints() ~= 0 then error(FLAVOR .. ": a finisher spends the combo points") end
+	UnitPowerPercent = savedPct
+end
 COMBAT = false
 fire("PLAYER_REGEN_ENABLED")
 fire("PLAYER_LEAVE_COMBAT")
