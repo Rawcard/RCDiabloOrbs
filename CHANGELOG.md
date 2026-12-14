@@ -1,3 +1,7 @@
+# RC Diablo Orbs 2.1.9.2
+
+- **WoW Forever:** combo points (Rogue, and Druid in Cat Form) keep showing on the 5 segments around the health orb in combat. The game hides the count there; when it hides its percentage too, the orbs now count them from your own casts: a builder (Sinister Strike, Claw, Shred, Shank...) adds one, a finisher (Eviscerate, Rip, Ferocious Bite...) spends them all, and a new target starts from 0. Out of combat the game's own count is used again.
+
 # RC Diablo Orbs 2.1.9.1
 
 - **WoW Forever and Retail:** no more "blocked from an action only available to the Blizzard UI" popup. The addon used to move the Blizzard player frame off screen and take its scripts away; on the modern UI that frame belongs to Edit Mode, and touching it upset the Blizzard UI. It's now only faded out and made click-through.
