@@ -53,7 +53,13 @@ local function perm(name)
 		GetChecked = function(s) return s.checked end,
 		SetChecked = function(s, v) s.checked = v end,
 		GetValue = function(s) return s.value or 0 end,
-		SetValue = function(s, v) s.value = v end,
+		SetValue = function(s, v)
+			-- Blizzard's tooltip health bar compares the value in its own script
+			if s == GameTooltipStatusBar and rawtype(v) == "table" and getmetatable(v) == "secret" then
+				error("Blizzard_GameTooltip/HealthBar.lua:8: attempt to compare local 'value' (a secret number value, while execution tainted by 'RCDiabloOrbs')")
+			end
+			s.value = v
+		end,
 		GetMinMaxValues = function(s) return s.min or 0, s.max or 100 end,
 		SetMinMaxValues = function(s, a, b) s.min, s.max = a, b end,
 		GetStatusBarTexture = function(s) s.sbtex = s.sbtex or perm("statusbartexture"); return s.sbtex end,
@@ -94,6 +100,8 @@ function CreateFrame(kind, gname, parent, template)
 	f.RegisterEvent = function(self, ev)
 		if type(ev) ~= "string" then error("RegisterEvent: bad event") end
 		if SECRET_CLIENT and (ev == "COMBAT_LOG_EVENT_UNFILTERED" or ev == "COMBAT_LOG_EVENT") then
+			-- forbidden: the game shows its "blocked from an action" popup, pcall or not
+			FORBIDDEN_CALLS = (FORBIDDEN_CALLS or 0) + 1
 			error(FLAVOR .. ": registering " .. ev .. " is not allowed")
 		end
 		self.events = self.events or {}
@@ -103,7 +111,8 @@ function CreateFrame(kind, gname, parent, template)
 	if kind == "PlayerModel" then
 		-- WoW Forever doesn't have the old spell effect models
 		f.SetModel = function(self, file)
-			if FLAVOR == "forever" and type(file) == "string" and file:lower():find("radiationfog") then
+			-- the modern engine loads models by file ID; a path gives ID 0
+			if (FLAVOR == "forever" or FLAVOR == "retail") and type(file) == "string" then
 				error("PlayerModel:SetModel(): Invalid model file: FileData ID 0")
 			end
 			self.model = file

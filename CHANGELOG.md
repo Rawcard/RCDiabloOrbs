@@ -1,3 +1,31 @@
+# RC Diablo Orbs 2.1.9.3
+
+- **Extra Power orb** from Mistra's Diablo Orbs: a small orb beside the mana orb with rage in its left half and energy in its right. On by default for druids; `/rcm ep`, the options page or the orb window switch it. Shift+drag to move it.
+- WoW Forever / Retail: the orbs now start at the bottom of the screen, where Mistra's did (orbs you have already moved stay where they are).
+- WoW Forever / Retail: the orb glow is drawn from the addon's own swirl pictures (the fog model shows as a white shape there). `/rcm glowtune` sets its strength.
+- `/rcm` opens the options page, or the original orb window if "Use the original orb window" is ticked there; `/rcm window` always toggles the orb window.
+- Every option of the orb window is now also on the game's Options > AddOns page (orbs, pet orb, power tracker, sizes, rotation, max stack sound, background). The orb window keeps the color and texture editing.
+- The addon is in the minimap's addon menu: left click opens the options page, right click the orb window.
+- Track Combat: ticking the box out of combat no longer turns the health orb red; the combat colors only show during a fight.
+- Druids: the mana orb follows the form by the form itself (Cat Form energy, Bear Form rage), so it no longer stays on mana after logging in shifted or when forms sit in a different slot.
+- Power tracker Rotate and Scale now also work for the number box (rotation turns it around the mana orb), and a dragged position is remembered.
+- DoT tracker on WoW Forever / Retail: in a fight, where the game hides which debuff is which, the boxes show your debuffs on the target with the game-drawn timer instead of going blank.
+- `/rcm debug` prints what the game reports for form, resources and the DoT tracker.
+- **A page in the game's Options:** RC Diablo Orbs is now listed under Options > AddOns, like other addons. The glow, swirl style and power tracker style are set there with checkboxes, and a button opens the orb window. `/rcm options` opens the page, and so does the new "More options..." button under the orb window.
+- **Smooth Animate** in the orb window does something again: switched off, the orbs jump straight to the new level. It was ignored before (the orbs always slid), and the box forgot its setting after a reload.
+- The **Max Stack Sound** also plays for the number box when your combo points fill up.
+- **Mistra's power number box is back:** Rogues and Druids (and Paladins, Warlocks, Priests and Monks on the clients where they have a class resource) get the small box beside the mana orb again, with the number of combo points in it, flashing when full. Shift+drag moves it. To use the segments around the health orb instead, type `/rcm power`; type it again to switch back. "Use Power Tracker" in the options turns either one on and off.
+- **WoW Forever and Retail: no more "blocked from an action only available to the Blizzard UI" popup at login.** The Battle Rez panel tried to listen to the combat log, which those clients forbid; the attempt alone put the popup up. It's no longer attempted there (the panel finds deaths another way).
+- **WoW Forever and Retail, Druids:** fixed the "attempt to compare local 'value' (a secret number value)" error when pointing at the health orb in combat. Druids now get the game's own unit tooltip there, like every other class.
+- The addon also set itself up again every time any other addon loaded, Blizzard's own load-on-demand ones included, at login and in combat. That re-did the Blizzard player frame, the orb scales and the pet orb at moments the game doesn't allow. It now sets up once, when it loads itself.
+- If the game still blocks something, the addon now names the blocked action in chat, and `/rcm blocked` lists the last few with where they came from, so it can be reported.
+- **Mistra's orb glow is back:** the drifting fog over the health and mana orbs. `/rcm glow` turns it off and on. On WoW Forever and Retail it's off unless you turn it on: the effect loads there now (by file ID; the old path gave "Invalid model file"), but those clients draw it as a white patch across the bottom of the orb rather than a soft fog.
+- **Swirls are back to Mistra's style:** they turn over the whole orb and fade as it empties, on every client. To get the newer style back (swirls only over the filled part), type `/rcm swirls`; type it again to switch back.
+- **WoW Forever and Retail:** in combat the orbs slide to a new level instead of jumping, as they do out of combat.
+- **WoW Forever and Retail:** in combat the swirls fade with the fill level when the game allows it; before, they stayed at full brightness for the whole fight.
+- **Druids:** the mana orb picks its Bear or Cat colors from the resource in use (rage or energy). It used to go by the form's slot number, which is different for a druid who hasn't learned every form yet, so Cat Form could keep the mana colors.
+- `/rcm help` lists the commands.
+
 # RC Diablo Orbs 2.1.9.2
 
 - **WoW Forever:** combo points (Rogue, and Druid in Cat Form) keep showing on the 5 segments around the health orb in combat. The game hides the count there; when it hides its percentage too, the orbs now count them from your own casts: a builder (Sinister Strike, Claw, Shred, Shank...) adds one, a finisher (Eviscerate, Rip, Ferocious Bite...) spends them all, and a new target starts from 0. Out of combat the game's own count is used again.
