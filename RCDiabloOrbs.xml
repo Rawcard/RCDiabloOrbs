@@ -327,13 +327,9 @@
 				</Anchors>
 				<Scripts>
 					<OnClick>
-						if TrackCombatCheckButton:GetChecked() then
-							RC32CharacterData.combat.enabled = true
-							RC32UpdateOrbColor(healthOrb,RC32CharacterData.combat.orbColor,RC32CharacterData.combat.galaxy, RC32CharacterData.combat.font1,RC32CharacterData.combat.font2)
-						else
-							RC32CharacterData.combat.enabled = false
-							RC32UpdateOrbColor(healthOrb,RC32CharacterData.healthOrb.orbColor,RC32CharacterData.healthOrb.galaxy, RC32CharacterData.healthOrb.font1,RC32CharacterData.healthOrb.font2)
-						end
+						-- the orb only wears the combat colors during a fight
+						RC32CharacterData.combat.enabled = TrackCombatCheckButton:GetChecked() and true or false
+						RC32_ApplyCombatColor()
 					</OnClick>
 				</Scripts>
 				<ButtonText text="Track Combat" justifyH="LEFT">
@@ -496,7 +492,7 @@
 						else
 							petOrb.font3:Hide()
 							petOrb.font4:Hide()
-							RC32CharacterData.petOrb.showValue = False
+							RC32CharacterData.petOrb.showValue = false
 							checkPetFontPlacement()
 						end
 					</OnClick>
@@ -524,7 +520,7 @@
 						else
 							petOrb.font1:Hide()
 							petOrb.font2:Hide()
-							RC32CharacterData.petOrb.showPercentage = False
+							RC32CharacterData.petOrb.showPercentage = false
 							checkPetFontPlacement()
 						end
 					</OnClick>
@@ -568,6 +564,7 @@
 							end
 							RC32CharacterData.powerFrame.show = false
 						end
+						if RC32_ApplyPowerStyle then RC32_ApplyPowerStyle() end
 					</OnClick>
 				</Scripts>
 				<ButtonText text="Use Power Tracker" justifyH="LEFT">

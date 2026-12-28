@@ -210,7 +210,19 @@ for line in io.lines(ADDON_DIR .. "/" .. TOC_FILE) do
 	end
 end
 
+if (FORBIDDEN_CALLS or 0) > 0 then error(FLAVOR .. ": the addon tried to register the combat log, which puts up the game's blocked-action popup") end
 fire("ADDON_LOADED", ADDON)
+-- another addon loading later (Blizzard's load-on-demand ones do, in combat
+-- too) must not set this one up again
+do
+	local saved = RC32CharacterData.healthOrb
+	RC32CharacterData.healthOrb = nil
+	fire("ADDON_LOADED", "Blizzard_SomethingElse")
+	if RC32CharacterData.healthOrb ~= nil then error(FLAVOR .. ": another addon's load re-ran the setup") end
+	fire("ADDON_LOADED", ADDON) -- no longer listening: also ignored
+	if RC32CharacterData.healthOrb ~= nil then error(FLAVOR .. ": the setup ran twice") end
+	RC32CharacterData.healthOrb = saved
+end
 fire("VARIABLES_LOADED")
 fire("PLAYER_LOGIN")
 fire("PLAYER_ENTERING_WORLD", true, false)
@@ -246,8 +258,19 @@ if SECRET_CLIENT then
 		local bar = orb and orb.rc32bar
 		if not (bar and bar.shown) then error(FLAVOR .. ": the " .. what .. " orb doesn't show hidden values in combat") end
 		if orb.filling.shown then error(FLAVOR .. ": the " .. what .. " orb shows both fills") end
+		-- classic swirls (the default) turn over the whole orb...
 		local clip = orb.galaxyClip
-		if not clip or clip.rc32bar ~= bar then error(FLAVOR .. ": the " .. what .. " orb swirls aren't clipped to the fill in combat") end
+		if not clip then error(FLAVOR .. ": the " .. what .. " orb has no swirl frame") end
+		if clip.rc32bar or math.abs(clip:GetHeight() - orb:GetHeight()) > 0.01 then
+			error(FLAVOR .. ": the " .. what .. " orb's classic swirls don't cover the whole orb in combat")
+		end
+		-- ...and the clipped style keeps them under the top of the fill
+		RC32CharacterData.swirls = "clipped"
+		update(0.1)
+		if clip.rc32bar ~= bar then error(FLAVOR .. ": the " .. what .. " orb swirls aren't clipped to the fill in combat") end
+		RC32CharacterData.swirls = nil
+		update(0.1)
+		if clip.rc32bar then error(FLAVOR .. ": the " .. what .. " orb swirls stayed clipped after switching back to classic") end
 		if SECRET_REAL[bar.value] ~= want then
 			error(FLAVOR .. ": the " .. what .. " orb shows " .. tostring(SECRET_REAL[bar.value]) .. ", should be " .. want)
 		end
@@ -294,10 +317,17 @@ do
 		error(FLAVOR .. ": health orb fill is " .. orb.filling:GetHeight() .. " high, should be " .. want)
 	end
 	local clip = orb.galaxyClip
-	if not clip then error(FLAVOR .. ": the health orb swirls aren't clipped") end
+	if not clip then error(FLAVOR .. ": the health orb has no swirl frame") end
+	if clip.rc32bar or math.abs(clip:GetHeight() - orb:GetHeight()) > 0.01 then
+		error(FLAVOR .. ": the health orb's classic swirls are " .. clip:GetHeight() .. " high, the orb " .. orb:GetHeight())
+	end
+	RC32CharacterData.swirls = "clipped"
+	update(0.1)
 	if clip.rc32bar or math.abs(clip:GetHeight() - orb.filling:GetHeight()) > 0.01 then
 		error(FLAVOR .. ": the health orb swirls are " .. clip:GetHeight() .. " high, the fill " .. orb.filling:GetHeight())
 	end
+	RC32CharacterData.swirls = nil
+	update(0.1)
 end
 
 -- the options window and every slash command it registered
@@ -322,10 +352,10 @@ update(0.1)
 if FLAVOR == "forever" or FLAVOR == "retail" then
 	if #PlayerFrame.pts > 0 then error(FLAVOR .. ": the addon moved PlayerFrame (taints the Blizzard UI)") end
 	if PlayerFrame.scripts.OnEvent == nil and PlayerFrame.scriptsTouched then error(FLAVOR .. ": PlayerFrame scripts removed") end
-	-- the orbs start above the modern action bars, not behind them
+	-- the orbs start where Mistra's did: at the bottom of the screen
 	local p = RC32_HealthOrb and RC32_HealthOrb.pts[1]
-	if not p or (p[#p] or 0) < 100 then
-		error(FLAVOR .. ": the orbs start behind the action bars (y " .. tostring(p and p[#p]) .. ")")
+	if not p or (p[#p] or 0) ~= 0 then
+		error(FLAVOR .. ": the orbs don't start at the bottom of the screen (y " .. tostring(p and p[#p]) .. ")")
 	end
 end
 -- 5 combo points: 5 separate bars (30 degrees apart), not 4
@@ -337,6 +367,225 @@ if segmentedPowerTracker and segmentedPowerTracker.numSegments == 5 then
 		if seen[key] then error(FLAVOR .. ": combo point bar " .. i .. " sits on top of another") end
 		seen[key] = true
 	end
+end
+-- the orb glow loads on every client (by file ID on the modern engine), and
+-- "/rcm glow" turns it off and on
+if SECRET_CLIENT then
+	-- off by default on the modern engine (it draws as a white patch there)
+	if RC32_HealthOrb.glow and RC32_HealthOrb.glow.model then error(FLAVOR .. ": the glow is on by default") end
+	SlashCmdList["RCM"]("glow on")
+end
+for _, orb in ipairs({ RC32_HealthOrb, RC32_ManaOrb }) do
+	local glow = orb and orb.glow
+	if SECRET_CLIENT then
+		-- drawn from pictures there: the fog model shows as a white shape
+		if not orb.rc32fogShown or #orb.rc32fog ~= 2 then error(FLAVOR .. ": an orb has no picture glow") end
+		if glow.model then error(FLAVOR .. ": the fog model was loaded on the modern engine") end
+		SlashCmdList["RCM"]("glow off")
+		if orb.rc32fogShown then error(FLAVOR .. ": /rcm glow off leaves the picture glow showing") end
+		SlashCmdList["RCM"]("glow on")
+		if not orb.rc32fogShown then error(FLAVOR .. ": /rcm glow on doesn't bring the picture glow back") end
+	elseif not glow or not glow.model then error(FLAVOR .. ": an orb has no glow") end
+end
+SlashCmdList["RCM"]("glow off")
+if RC32CharacterData.glow ~= false then error(FLAVOR .. ": /rcm glow off didn't stick") end
+SlashCmdList["RCM"]("glow on")
+if RC32CharacterData.glow ~= true then error(FLAVOR .. ": /rcm glow on didn't stick") end
+if SECRET_CLIENT then SlashCmdList["RCM"]("glow off") end
+-- the page in the game's options: registered, its boxes follow the settings
+-- and change them, and the orb window has a button that leads to it
+do
+	local p = RC32OptionsPanel
+	if not p then error(FLAVOR .. ": no page for the game's options") end
+	if not (RC32GUI and RC32GUI.rc32moreButton) then error(FLAVOR .. ": the orb window has no button to the options page") end
+	local onShow = p:GetScript("OnShow")
+	onShow(p)
+	for i, cb in ipairs(p.checks) do
+		if (cb.checked and true or false) ~= (cb.rc32get() and true or false) then error(FLAVOR .. ": options box " .. i .. " doesn't show its setting") end
+	end
+	local function click(key, on)
+		local cb = p.byKey[key]
+		if not cb then error(FLAVOR .. ": the options page has no '" .. key .. "' box") end
+		cb.checked = on; cb:GetScript("OnClick")(cb, "LeftButton")
+	end
+	click("swirls", false)
+	if RC32_GetSwirls() ~= "clipped" then error(FLAVOR .. ": the swirls box doesn't change the setting") end
+	click("swirls", true)
+	if RC32_GetSwirls() ~= "classic" then error(FLAVOR .. ": the swirls box doesn't change the setting back") end
+	-- every box of the orb window is on the page and works that window's own box
+	for _, key in ipairs({ "health", "mana", "smooth", "artwork", "combat", "playerframe", "dots", "pet", "petvalues", "petpercent", "petwarning" }) do
+		local cb = p.byKey[key]
+		if not cb then error(FLAVOR .. ": the options page has no '" .. key .. "' box") end
+		local was = cb.rc32get() and true or false
+		if not cb.rc32available or cb.rc32available() then
+			click(key, not was)
+			if (cb.rc32get() and true or false) == was then error(FLAVOR .. ": the '" .. key .. "' box doesn't change its setting") end
+			click(key, was)
+			if (cb.rc32get() and true or false) ~= was then error(FLAVOR .. ": the '" .. key .. "' box doesn't change its setting back") end
+		end
+	end
+	-- Track Combat ticked out of combat leaves the orb its normal color
+	do
+		click("combat", true)
+		local r, g, b = RC32_HealthOrb.filling:GetVertexColor()
+		local want = RC32CharacterData.healthOrb.orbColor
+		if r and want and (math.abs(r - want.r) > 0.01 or math.abs(g - want.g) > 0.01 or math.abs(b - want.b) > 0.01) then
+			error(FLAVOR .. ": ticking Track Combat out of combat recolored the health orb")
+		end
+	end
+	-- sizes
+	local hs = p.byKey["healthscale"]
+	hs:GetScript("OnValueChanged")(hs, 120)
+	if math.abs((RC32CharacterData.healthOrb.scale or 0) - 1.2) > 0.001 then error(FLAVOR .. ": the health size slider doesn't change the size") end
+	hs:GetScript("OnValueChanged")(hs, 100)
+	-- the stepping buttons
+	local snd = p.byKey["sound"]
+	local before = RC32CharacterData.powerFrame.maxStackSound or 1
+	snd:GetScript("OnClick")(snd, "LeftButton")
+	local items = snd.rc32list.items
+	if #items < 2 then error(FLAVOR .. ": the sound button doesn't open a list") end
+	local pick = (before == 2) and 1 or 2
+	items[pick]:GetScript("OnClick")(items[pick], "LeftButton")
+	if (RC32CharacterData.powerFrame.maxStackSound or 1) ~= pick then error(FLAVOR .. ": picking from the sound list doesn't set the sound") end
+	RC32CharacterData.powerFrame.maxStackSound = before
+	onShow(p)
+	SlashCmdList["RCM"]("options")
+	SlashCmdList["RCM"]("debug")
+	-- a druid's orb follows the form by its spell, whatever slot it's in
+	if CLASS_FILE == "DRUID" then
+		local f, fi, pt = GetShapeshiftForm, GetShapeshiftFormInfo, UnitPowerType
+		GetShapeshiftForm = function() return 2 end
+		GetShapeshiftFormInfo = function() return 132115, true, true, 768 end
+		UnitPowerType = function() return 0, "MANA" end
+		if RC32_PlayerPowerType() ~= 3 then error(FLAVOR .. ": Cat Form doesn't switch the orb to energy") end
+		GetShapeshiftForm = function() return 0 end
+		if RC32_PlayerPowerType() ~= 0 then error(FLAVOR .. ": caster form doesn't switch the orb back to mana") end
+		GetShapeshiftForm, GetShapeshiftFormInfo, UnitPowerType = f, fi, pt
+	end
+	-- the size slider reaches the number box
+	if RC32_HasPowerNumberBox() then
+		local ts = p.byKey["trackerscale"]
+		ts:GetScript("OnValueChanged")(ts, 150)
+		if RC32AccountData.powerTrackerScale ~= 150 then error(FLAVOR .. ": the tracker size slider doesn't reach the number box") end
+		ts:GetScript("OnValueChanged")(ts, 100)
+		local tr = p.byKey["trackerrotation"]
+		tr:GetScript("OnValueChanged")(tr, 90)
+		if not (RC32CharacterData.powerFrame and RC32CharacterData.powerFrame.boxPos) then error(FLAVOR .. ": the rotation slider doesn't move the number box") end
+		RC32CharacterData.powerFrame.boxPos = nil
+		tr:GetScript("OnValueChanged")(tr, 0)
+		RC32CharacterData.powerFrame.boxPos = nil
+	end
+	-- the orb window is a switch on the page; plain /rcm opens the page, not the window
+	do
+		if RC32GUI.shown then Handle_RC32GUI() end
+		click("window", true)
+		if not RC32GUI.shown then error(FLAVOR .. ": the orb window switch doesn't show the window") end
+		if p.byKey["health"].shown or p.byKey["healthscale"].shown or p.byKey["sound"].shown then error(FLAVOR .. ": the page isn't bare with the orb window in use") end
+		if not p.byKey["window"].shown then error(FLAVOR .. ": the orb window switch is hidden on the bare page") end
+		click("window", false)
+		if RC32GUI.shown then error(FLAVOR .. ": the orb window switch doesn't hide the window") end
+		if not (p.byKey["health"].shown and p.byKey["healthscale"].shown and p.byKey["sound"].shown) then error(FLAVOR .. ": the page's options don't come back when the orb window isn't in use") end
+		-- off: plain /rcm goes to the page; on: to the orb window
+		SlashCmdList["RCM"]("")
+		if RC32GUI.shown and RC32_UsesOrbWindow() then error(FLAVOR .. ": the orb window is the default without being chosen") end
+		if RC32GUI.shown then Handle_RC32GUI() end
+		click("window", true)
+		if RC32GUI.shown then Handle_RC32GUI() end
+		SlashCmdList["RCM"]("")
+		if not RC32GUI.shown then error(FLAVOR .. ": /rcm doesn't open the orb window when it's chosen as the default") end
+		RC32_OnAddonCompartmentClick(ADDON, "LeftButton")
+		if RC32GUI.shown then error(FLAVOR .. ": the addon menu doesn't toggle the orb window when it's the default") end
+		click("window", false)
+		if RC32_UsesOrbWindow() then error(FLAVOR .. ": the orb window default doesn't switch off") end
+		SlashCmdList["RCM"]("window")
+		if not RC32GUI.shown then error(FLAVOR .. ": /rcm window doesn't show the orb window") end
+		SlashCmdList["RCM"]("window")
+		if RC32GUI.shown then error(FLAVOR .. ": /rcm window doesn't hide the orb window") end
+	end
+	-- the orb window's own boxes for glow, swirls and the number box
+	do
+		local strip = RC32GUI.rc32strip
+		if not strip then error(FLAVOR .. ": the orb window has no strip of extra boxes") end
+		local sw = strip.checks.swirls
+		sw.checked = false; sw:GetScript("OnClick")(sw, "LeftButton")
+		if RC32_GetSwirls() ~= "clipped" then error(FLAVOR .. ": the orb window's swirls box doesn't change the setting") end
+		sw.checked = true; sw:GetScript("OnClick")(sw, "LeftButton")
+		if RC32_GetSwirls() ~= "classic" then error(FLAVOR .. ": the orb window's swirls box doesn't change the setting back") end
+		local gl = strip.checks.glow
+		local was = RC32_GetGlow() and true or false
+		gl.checked = not was; gl:GetScript("OnClick")(gl, "LeftButton")
+		if (RC32_GetGlow() and true or false) == was then error(FLAVOR .. ": the orb window's glow box doesn't change the setting") end
+		gl.checked = was; gl:GetScript("OnClick")(gl, "LeftButton")
+		if RC32_HasPowerNumberBox() then
+			local nb = strip.checks.numberbox
+			nb.checked = false; nb:GetScript("OnClick")(nb, "LeftButton")
+			if RC32_PowerStyle() ~= "segments" then error(FLAVOR .. ": the orb window's number box switch doesn't change the style") end
+			nb.checked = true; nb:GetScript("OnClick")(nb, "LeftButton")
+			if RC32_PowerStyle() ~= "number" then error(FLAVOR .. ": the orb window's number box switch doesn't change the style back") end
+		end
+	end
+	-- placing the glow: the values are kept, reach the model, and reset
+	do
+		local wasGlow = RC32_GetGlow() and true or false
+		SlashCmdList["RCM"]("glowtune")
+		if not RC32GlowTuner or not RC32GlowTuner.shown then error(FLAVOR .. ": /rcm glowtune doesn't open the placement window") end
+		if not RC32_GetGlow() then error(FLAVOR .. ": the placement window doesn't switch the glow on") end
+		local sl = RC32GlowTuner.sliders.alpha
+		sl:GetScript("OnValueChanged")(sl, 0.4)
+		if math.abs(RC32_GetGlowTune("alpha") - 0.4) > 0.001 then error(FLAVOR .. ": the strength slider doesn't change the glow") end
+		RC32_SetGlowTune("source", 17010)
+		if RC32_GetGlowTune("source") ~= 17010 then error(FLAVOR .. ": the glow effect choice isn't kept") end
+		RC32_SetGlowTune()
+		if RC32_GetGlowTune("alpha") ~= 1 or RC32_GetGlowTune("source") ~= 0 then error(FLAVOR .. ": resetting the glow placement doesn't") end
+		SlashCmdList["RCM"]("glowtune")
+		if RC32GlowTuner.shown then error(FLAVOR .. ": /rcm glowtune doesn't close the placement window") end
+		RC32_SetGlow(wasGlow)
+	end
+	-- the extra power orb (rage and energy): on for druids only, and its boxes work
+	do
+		local ep = RC32_ExtraPowerOrb
+		if not ep then error(FLAVOR .. ": there is no extra power orb") end
+		local druid = CLASS_FILE == "DRUID"
+		if RC32_GetExtraPower("enabled") ~= druid then error(FLAVOR .. ": the extra power orb's default is wrong for this class") end
+		click("ep", true)
+		if not ep.shown then error(FLAVOR .. ": the extra power box doesn't show the orb") end
+		ep:GetScript("OnUpdate")(ep, 0.1)
+		click("epvalues", true); click("eppercent", false)
+		if not RC32_GetExtraPower("showValue") or RC32_GetExtraPower("showPercentage") then error(FLAVOR .. ": the extra power number boxes don't change their settings") end
+		ep:GetScript("OnUpdate")(ep, 0.1)
+		click("epvalues", false); click("eppercent", true)
+		click("ep", false)
+		if ep.shown then error(FLAVOR .. ": the extra power box doesn't hide the orb") end
+		SlashCmdList["RCM"]("ep on")
+		if not ep.shown then error(FLAVOR .. ": /rcm ep on doesn't show the orb") end
+		SlashCmdList["RCM"]("ep off")
+		click("ep", druid)
+	end
+	-- the minimap's addon menu entry
+	RC32_OnAddonCompartmentClick(ADDON, "LeftButton")
+	RC32_OnAddonCompartmentClick(ADDON, "RightButton")
+	if RC32GUI.shown then Handle_RC32GUI() end
+	RC32_OnAddonCompartmentEnter(ADDON, RC32GUI)
+	RC32_OnAddonCompartmentLeave(ADDON, RC32GUI)
+end
+-- a blocked action is named in chat and kept for /rcm blocked
+fire("ADDON_ACTION_FORBIDDEN", "SomeOtherAddon", "Foo()")
+if #RC32_BlockedActions ~= 0 then error(FLAVOR .. ": recorded another addon's blocked action") end
+fire("ADDON_ACTION_FORBIDDEN", ADDON, "TestProtected()")
+if #RC32_BlockedActions ~= 1 or RC32_BlockedActions[1].what ~= "TestProtected()" then error(FLAVOR .. ": a blocked action wasn't recorded") end
+SlashCmdList["RCM"]("blocked")
+-- power tracker: Mistra's number box by default, the segments on request, never both
+if powerFrame then
+	update(0.1)
+	if not powerFrame.shown then error(FLAVOR .. ": the power number box isn't shown by default") end
+	if segmentedPowerTracker and segmentedPowerTracker.shown then error(FLAVOR .. ": the number box and the segments both show") end
+	SlashCmdList["RCM"]("power segments")
+	update(0.1)
+	if powerFrame.shown then error(FLAVOR .. ": the number box stayed up after switching to segments") end
+	if segmentedPowerTracker and not segmentedPowerTracker.shown then error(FLAVOR .. ": the segments don't show after switching to them") end
+	SlashCmdList["RCM"]("power number")
+	update(0.1)
+	if not powerFrame.shown or (segmentedPowerTracker and segmentedPowerTracker.shown) then error(FLAVOR .. ": switching back to the number box failed") end
 end
 -- Battle Rez panel: out of combat with nobody dead it's really hidden (an
 -- invisible frame would still block mouse clicks where it sits)

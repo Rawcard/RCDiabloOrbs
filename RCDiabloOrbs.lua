@@ -15,6 +15,46 @@
 
 --THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+local RC32_ADDON_NAME = ...
+-- what the game let the addon know about auras last time it looked
+RC32_AuraState = { hidden = false, generic = "not needed yet" }
+if type(RC32_ADDON_NAME) ~= "string" then RC32_ADDON_NAME = "RCDiabloOrbs" end
+
+-- Blocked actions --------------------------------------------------------------
+-- When the game stops the addon from doing something reserved for the Blizzard
+-- UI, its popup doesn't say what. The game does tell addons, so this writes the
+-- name of the blocked action in chat and keeps the last few ("/rcm blocked"
+-- lists them), to make the cause findable.
+RC32_BlockedActions = {}
+do
+	local f = CreateFrame("Frame")
+	pcall(f.RegisterEvent, f, "ADDON_ACTION_FORBIDDEN")
+	pcall(f.RegisterEvent, f, "ADDON_ACTION_BLOCKED")
+	local said = {}
+	f:SetScript("OnEvent", function(_, event, addon, func)
+		if addon ~= RC32_ADDON_NAME then return end
+		func = tostring(func)
+		local where = ""
+		if debugstack then
+			local ok, stack = pcall(debugstack, 2, 12, 0)
+			if ok and type(stack) == "string" then where = stack end
+		end
+		local entry = {
+			what = func,
+			kind = (event == "ADDON_ACTION_FORBIDDEN") and "forbidden" or "blocked in combat",
+			combat = InCombatLockdown and InCombatLockdown() and true or false,
+			stack = where,
+		}
+		table.insert(RC32_BlockedActions, entry)
+		if #RC32_BlockedActions > 10 then table.remove(RC32_BlockedActions, 1) end
+		if RC32AccountData then RC32AccountData.blockedActions = RC32_BlockedActions end
+		if not said[func] then
+			said[func] = true
+			print("|cFF00FF00[RCDiabloOrbs]|r The game blocked this action: |cFFFFCC00" .. func .. "|r (" .. entry.kind .. "). Type /rcm blocked for the details to report.")
+		end
+	end)
+end
+
 -- Client compatibility -------------------------------------------------------
 -- Retail (11.0+) and WoW Forever removed some old spell and aura functions, so
 -- rebuild them from the newer C_Spell / C_UnitAuras ones where they're missing.
@@ -47,6 +87,7 @@ local UnitDebuff = UnitDebuff or function(unit, index, filter)
 		-- Treat that as "no debuff to show" rather than an error.
 		local ok, a = pcall(C_UnitAuras.GetDebuffDataByIndex, unit, index, filter)
 		if not ok or RC32_Secret(a) then
+			RC32_AuraState.hidden = true
 			return nil
 		end
 		if a then
@@ -732,7 +773,7 @@ local function CreateWelcomePopup()
 		"    |cFF9482C9Warlock|r - Corruption, Immolate, Agony,\n" ..
 		"      Unstable Affliction, Doom\n" ..
 		"    |cFFFF7D0AHunter|r - Serpent Sting, Black Arrow\n" ..
-		"    |cFFFF7D0ADruid|r - Moonfire, Sunfire, Rake, Rip\n" ..
+		"    |cFFFF7D0ADruid|r - Moonfire, Sunfire, Rake, Rip, Lacerate, Thrash\n" ..
 		"    |cFFFFFFFFPriest|r - Shadow Word: Pain, Vampiric Touch,\n" ..
 		"      Devouring Plague\n" ..
 		"    |cFF69CCF0Mage|r - Living Bomb, Nether Tempest, Frost Bomb\n" ..
@@ -1075,14 +1116,12 @@ function RC32_BuildRichTooltip(unit)
 	-- Health bar with numbers
 	local hp, hpMax = UnitHealth(unit), UnitHealthMax(unit)
 	if RC32_Secret(hp) or RC32_Secret(hpMax) then
-		-- hidden in combat (Retail / WoW Forever): the bar takes them as they are
+		-- Hidden in combat (Retail / WoW Forever). The tooltip's health bar is
+		-- Blizzard's: handing it a hidden value from addon code makes Blizzard's
+		-- own bar script error ("attempt to compare a secret number"). So the
+		-- bar is left alone here and only our text on it is cleared.
 		local statusBar = _G["GameTooltipStatusBar"]
-		if statusBar then
-			statusBar:SetMinMaxValues(0, hpMax)
-			statusBar:SetValue(hp)
-			statusBar:Show()
-			if statusBar.rc32text then statusBar.rc32text:Hide() end
-		end
+		if statusBar and statusBar.rc32text then statusBar.rc32text:Hide() end
 	elseif hpMax and hpMax > 0 then
 		GameTooltip:AddLine(" ")
 		local statusBar = _G["GameTooltipStatusBar"]
@@ -1200,6 +1239,44 @@ end
 -- is drawn by a StatusBar instead, which takes hidden values as they are. It
 -- uses the orb's own fill texture and color and crops it from the bottom up,
 -- the same way the normal fill does.
+-- Which resource the mana orb shows for the player. nil = whatever the game
+-- reports as the main one. A druid's follows the form: Cat Form is energy,
+-- Bear Form rage. It's read from the form itself (its spell), because the
+-- game's "main resource" answer can lag behind (logging in already in Cat
+-- Form showed mana), and the form's slot number depends on which forms the
+-- druid has learned.
+local RC32_BEAR_FORM_SPELLS = { [5487] = true, [9634] = true }
+RC32_FormState = {}
+function RC32_PlayerPowerType()
+	if RC32className ~= "Druid" then return nil end
+	local st = RC32_FormState
+	st.form, st.spell, st.gameType = nil, nil, nil
+	local okF, form = pcall(GetShapeshiftForm)
+	if okF and type(form) == "number" and not RC32_Secret(form) then
+		st.form = form
+		if form > 0 and GetShapeshiftFormInfo then
+			local ok, _, _, _, spellID = pcall(GetShapeshiftFormInfo, form)
+			if ok and type(spellID) == "number" and not RC32_Secret(spellID) then
+				st.spell = spellID
+				local want = (spellID == 768 and 3) or (RC32_BEAR_FORM_SPELLS[spellID] and 1) or nil
+				if want then
+					-- only if this client really has that resource
+					local okM, mx = pcall(UnitPowerMax, "player", want)
+					if okM and (RC32_Secret(mx) or (type(mx) == "number" and mx > 0)) then
+						return want
+					end
+				end
+			end
+		end
+	end
+	local ok, pt = pcall(UnitPowerType, "player")
+	if ok and type(pt) == "number" and not RC32_Secret(pt) then
+		st.gameType = pt
+		return pt
+	end
+	return nil
+end
+
 local function RC32_RawValues(unit, power, powerType)
 	local cur, mx
 	if power then
@@ -1217,12 +1294,12 @@ end
 -- UnitPowerPercent(unit, powerType, usePredicted, curve): the curve is the
 -- 4th argument; given 3rd it was ignored and the mana orb read 0 (0.25 -> 0).
 -- the orb percentage: a readable number, a hidden one, or nil if refused
-local function RC32_PercentAny(unit, power)
+local function RC32_PercentAny(unit, power, powerType)
 	local curve = CurveConstants and CurveConstants.ScaleTo100
 	local ok, pct
 	if power then
 		if not UnitPowerPercent then return nil end
-		ok, pct = pcall(UnitPowerPercent, unit, UnitPowerType and UnitPowerType(unit), false, curve)
+		ok, pct = pcall(UnitPowerPercent, unit, powerType or (UnitPowerType and UnitPowerType(unit)), false, curve)
 	else
 		if not UnitHealthPercent then return nil end
 		ok, pct = pcall(UnitHealthPercent, unit, false, curve)
@@ -1268,7 +1345,13 @@ local function RC32_SecretFill(orb, key, tex, x, y, point, w, h, cur, mx)
 	local st = bar:GetStatusBarTexture()
 	if st then st:SetVertexColor(tex:GetVertexColor()) end
 	bar:SetMinMaxValues(0, mx)
-	bar:SetValue(cur)
+	-- The normal fill slides to a new level instead of jumping; have the game
+	-- slide this one too (it can, without the addon seeing the numbers). The
+	-- first frame after switching over jumps, so it doesn't slide from an old level.
+	local slide = Enum and Enum.StatusBarInterpolation and Enum.StatusBarInterpolation.ExponentialEaseOut
+	if slide == nil or RC32CharacterData.smoothing == false or not bar:IsShown() or not pcall(bar.SetValue, bar, cur, slide) then
+		bar:SetValue(cur)
+	end
 	bar:Show()
 	tex:Hide()
 end
@@ -1279,17 +1362,73 @@ local function RC32_PlainFill(orb, key, tex)
 	if not tex:IsShown() then tex:Show() end
 end
 
-local function RC32_GalaxyAlpha(orb, pct, mul)
+-- The fill level as a fraction from 0 to mul, for the swirls' brightness. In
+-- combat on Retail / WoW Forever it's a hidden value: addon code can't read
+-- it, but a frame's SetAlpha can still be handed it. nil if the game refuses.
+local RC32_alphaCurves = {}
+local function RC32_AlphaCurve(mul)
+	if mul == 1 then return nil, true end -- the plain call already gives 0..1
+	local c = RC32_alphaCurves[mul]
+	if c == nil then
+		c = false
+		if C_CurveUtil and C_CurveUtil.CreateCurve then
+			local ok, curve = pcall(C_CurveUtil.CreateCurve)
+			if ok and curve and pcall(curve.AddPoint, curve, 0, 0) and pcall(curve.AddPoint, curve, 1, mul) then
+				c = curve
+			end
+		end
+		RC32_alphaCurves[mul] = c
+	end
+	return c or nil, c ~= false
+end
+local function RC32_HiddenFraction(unit, power, mul)
+	local curve, usable = RC32_AlphaCurve(mul)
+	if not usable then return nil end
+	local ok, frac
+	if power then
+		if not UnitPowerPercent then return nil end
+		ok, frac = pcall(UnitPowerPercent, unit, UnitPowerType and UnitPowerType(unit), false, curve)
+	else
+		if not UnitHealthPercent then return nil end
+		ok, frac = pcall(UnitHealthPercent, unit, false, curve)
+	end
+	if not ok or frac == nil then return nil end
+	return frac
+end
+
+-- Swirl brightness follows the fill level, as in Mistra's orbs: a full orb
+-- swirls brightly, an empty one is dark.
+local RC32_hiddenAlphaRefused = false
+local function RC32_GalaxyAlpha(orb, pct, mul, unit, power)
 	local a = mul
-	if pct ~= nil and not RC32_Secret(pct) then a = math.max(0, math.min(1, pct / 100)) * mul end
+	if pct ~= nil and not RC32_Secret(pct) then
+		a = math.max(0, math.min(1, pct / 100)) * mul
+	elseif unit and not RC32_hiddenAlphaRefused then
+		local frac = RC32_HiddenFraction(unit, power, mul)
+		if frac ~= nil then
+			local ok = true
+			for _, g in ipairs({ orb.galaxy1, orb.galaxy2, orb.galaxy3 }) do
+				if g and not pcall(g.SetAlpha, g, frac) then ok = false break end
+			end
+			if ok then return end
+			RC32_hiddenAlphaRefused = true -- this client won't take it: stop asking
+		end
+	end
 	if orb.galaxy1 then orb.galaxy1:SetAlpha(a) end
 	if orb.galaxy2 then orb.galaxy2:SetAlpha(a) end
 	if orb.galaxy3 then orb.galaxy3:SetAlpha(a) end
 end
 
--- The swirls only show over the filled part of the orb, so the empty top stays
--- dark and the level line is easy to see. They sit in a frame that clips them,
--- from the bottom of the orb up to the top of the fill.
+-- Swirl style. "classic" (the default) is Mistra's: the swirls turn over the
+-- whole orb and fade with the fill level. "clipped" only shows them over the
+-- filled part. /rcm swirls switches between the two.
+local function RC32_SwirlsClipped()
+	return RC32CharacterData and RC32CharacterData.swirls == "clipped"
+end
+
+-- In the "clipped" style the swirls only show over the filled part of the orb,
+-- so the empty top stays dark. They sit in a frame that clips them, from the
+-- bottom of the orb up to the top of the fill ("classic": the whole orb).
 local function RC32_ClipGalaxies(orb)
 	if orb.galaxyClip or not orb.galaxy1 then return end
 	local clip = CreateFrame("Frame", nil, orb)
@@ -1316,6 +1455,7 @@ end
 local function RC32_ClipHeight(orb, h)
 	local clip = orb.galaxyClip
 	if not clip then return end
+	if not RC32_SwirlsClipped() then h = orb:GetHeight() end
 	if clip.rc32bar then
 		clip:ClearAllPoints()
 		clip:SetPoint("BOTTOMLEFT", orb, "BOTTOMLEFT", 0, 3)
@@ -1329,6 +1469,10 @@ end
 -- the game places it, the addon never reads the height)
 local function RC32_ClipToBar(orb, bar)
 	local clip = orb.galaxyClip
+	if not RC32_SwirlsClipped() then
+		RC32_ClipHeight(orb, orb:GetHeight())
+		return
+	end
 	local st = bar and bar:GetStatusBarTexture()
 	if not clip or not st then return end
 	if clip.rc32bar ~= bar then
@@ -1342,7 +1486,8 @@ end
 
 -- big orbs (health and mana): true when it drew the hidden values
 local function RC32_DrawHidden(orb, unit, power)
-	local cur, mx, hidden = RC32_RawValues(unit, power)
+	local powerType = power and unit == "player" and RC32_PlayerPowerType() or nil
+	local cur, mx, hidden = RC32_RawValues(unit, power, powerType)
 	if not hidden then
 		RC32_PlainFill(orb, "rc32bar", orb.filling)
 		return false
@@ -1350,11 +1495,11 @@ local function RC32_DrawHidden(orb, unit, power)
 	local w = orb.filling:GetWidth()
 	RC32_SecretFill(orb, "rc32bar", orb.filling, 3, 3, "BOTTOMLEFT", w, w, cur, mx)
 	RC32_ClipToBar(orb, orb.rc32bar)
-	local pct = RC32_PercentAny(unit, power)
+	local pct = RC32_PercentAny(unit, power, powerType)
 	RC32_PercentText(orb.font1, pct)
 	orb.font2:SetText(RC32_ValueText(cur, cur))
 	if RC32_IsDead(unit) then orb.font2:SetText("DEAD :'(") end
-	RC32_GalaxyAlpha(orb, pct, 1)
+	RC32_GalaxyAlpha(orb, pct, 1, unit, power)
 	return true
 end
 
@@ -1377,6 +1522,8 @@ local function monitorHealth(orb)
 		previousHealthValue = currentHealth
 		lastHealthScale = maxHealth
 	end
+	-- "Smooth Animate" off: the fill jumps straight to the new level
+	if RC32CharacterData.smoothing == false then previousHealthValue = currentHealth end
 	local healthPercentage = currentHealth/maxHealth
 	local inverseHealthPercentage = math.abs(healthPercentage - 1)
 
@@ -1434,17 +1581,25 @@ local function monitorPower(orb)
 	if vehicleInUse == 1 then
 		unitPowerString = "vehicle"
 	end
+	-- a druid changing form changes the resource: recolor the orb for it (also
+	-- catches logging in already shifted, when no form event arrives)
+	local powerType = unitPowerString == "player" and RC32_PlayerPowerType() or nil
+	if powerType ~= orb.rc32powerType then
+		orb.rc32powerType = powerType
+		if RC32_OnPlayerPowerType then RC32_OnPlayerPowerType() end
+	end
 	if RC32_DrawHidden(orb, unitPowerString, true) then
 		lastPowerScale = nil
 		return
 	end
-	local currentPower, maxPower, realPower = RC32_ReadPower(unitPowerString)
+	local currentPower, maxPower, realPower = RC32_ReadPower(unitPowerString, powerType)
 	if not maxPower or maxPower == 0 then maxPower = 1 end
 	if not currentPower then currentPower = 1 end
 	if lastPowerScale ~= maxPower then
 		previousPowerValue = currentPower
 		lastPowerScale = maxPower
 	end
+	if RC32CharacterData.smoothing == false then previousPowerValue = currentPower end
 	local powerPercentage = currentPower/maxPower
 	local inversePowerPercentage = math.abs(powerPercentage - 1)
 
@@ -1506,7 +1661,7 @@ local function PetHealthUpdate(orb)
 		local pct = RC32_PercentAny("pet", false)
 		RC32_PercentText(orb.font1, pct)
 		orb.font3:SetText(RC32_ValueText(hcur, hcur, true))
-		RC32_GalaxyAlpha(orb, pct, 0.2)
+		RC32_GalaxyAlpha(orb, pct, 0.2, "pet", false)
 		lastPetHealthScale = nil
 		return
 	end
@@ -1661,18 +1816,149 @@ end
 
 -- The glow is a spell effect model. Some clients (WoW Forever) don't have the
 -- file, and SetModel then errors every time; the glow is left out there.
+-- The modern engine (Retail, WoW Forever) loads models by file ID, not by
+-- path: given the path it reports "Invalid model file: FileData ID 0". The
+-- old clients only know the path. Each is tried once and the one that works
+-- is remembered.
+local GLOW_FILE_ID = {
+	["SPELLS\\WhiteRadiationFog.m2"] = 167206,
+	["SPELLS\\GreenRadiationFog.m2"] = 166280,
+}
 local glowMissing = {}
+local glowAsset = {}
+local function RC32_TryGlowAsset(glow, asset)
+	if asset == nil then return false end
+	local ok = pcall(glow.SetModel, glow, asset)
+	if ok and glow.GetModelFileID then
+		local okID, id = pcall(glow.GetModelFileID, glow)
+		if okID and (id == nil or id == 0) then ok = false end
+	end
+	return ok
+end
+-- On the modern engine (Retail, WoW Forever) the fog model is drawn with a
+-- different camera: it shows as a hard white patch across the bottom of the
+-- orb instead of a soft fog inside it. Until that's tuned it's off there
+-- unless asked for with "/rcm glow on".
+local function RC32_GlowWanted()
+	local want = RC32CharacterData and RC32CharacterData.glow
+	if want == nil then return not RC32_MODERN_UI end
+	return want and true or false
+end
+-- How the glow model is placed in its frame. The old clients draw the fog
+-- right with everything at its default; the modern engine (Retail, WoW
+-- Forever) frames the same model differently, so there these can be tuned in
+-- game (/rcm glowtune) and are kept for the whole account. "source" 0 is the
+-- fog effect file; any other number is a creature display to use instead.
+local GLOW_TUNE_DEFAULT = { source = 0, alpha = 1, cam = 1, x = 0, y = 0, z = 0, scale = 1, facing = 0 }
+function RC32_GetGlowTune(key)
+	local t = RC32AccountData and RC32AccountData.glowTune
+	local v = t and t[key]
+	if type(v) ~= "number" then v = GLOW_TUNE_DEFAULT[key] end
+	return v
+end
+local function RC32_ApplyGlowTune(glow)
+	local g = RC32_GetGlowTune
+	pcall(function() glow:SetCamDistanceScale(g("cam")) end)
+	pcall(function() glow:SetModelScale(g("scale")) end)
+	pcall(function() glow:SetPosition(g("x"), g("y"), g("z")) end)
+	pcall(function() glow:SetFacing(g("facing")) end)
+	glow:SetAlpha(math.min(1, g("alpha")))
+end
+-- On the modern engine (Retail, WoW Forever) the fog model draws as a flat
+-- white shape, whatever is done to its camera or position. There the glow is
+-- drawn from the addon's own swirl pictures instead: two white layers, added
+-- on top of the orb, turning slowly against each other and breathing in and
+-- out, which gives the same drifting haze. Round pictures, so nothing ever
+-- shows outside the orb.
+function RC32_GlowUsesTextures()
+	return RC32_MODERN_UI and true or false
+end
+local FOG_STRENGTH = 0.75
+local function RC32_FogLayer(orb, file, seconds, degrees)
+	local size = (orb:GetWidth() or defaultOrbSize) - 5
+	local layer = CreateFrame("Frame", nil, orb)
+	layer:SetSize(size, size)
+	layer:SetPoint("CENTER", 0, 0)
+	layer:SetFrameLevel(4)
+	local tex = layer:CreateTexture(nil, "OVERLAY")
+	tex:SetAllPoints(layer)
+	tex:SetTexture(file)
+	tex:SetBlendMode("ADD")
+	tex:SetVertexColor(1, 1, 1, 1)
+	layer.texture = tex
+	local turn = layer:CreateAnimationGroup()
+	local rot = turn:CreateAnimation("Rotation")
+	rot:SetDegrees(degrees)
+	rot:SetDuration(seconds)
+	turn:SetLooping("REPEAT")
+	turn:Play()
+	-- breathing: fades part of the way out and back
+	pcall(function()
+		local breathe = tex:CreateAnimationGroup()
+		local a = breathe:CreateAnimation("Alpha")
+		a:SetFromAlpha(1)
+		a:SetToAlpha(0.6)
+		a:SetDuration(seconds / 6)
+		a:SetSmoothing("IN_OUT")
+		breathe:SetLooping("BOUNCE")
+		breathe:Play()
+	end)
+	return layer
+end
+local function RC32_ShowFog(orb, on)
+	if not orb then return end
+	if on and not orb.rc32fog then
+		orb.rc32fog = {
+			RC32_FogLayer(orb, images .. "orb_rotation_galaxy1.tga", 46, 360),
+			RC32_FogLayer(orb, images .. "orb_rotation_galaxy3.tga", 61, -360),
+		}
+	end
+	if not orb.rc32fog then return end
+	local alpha = math.min(1, FOG_STRENGTH * RC32_GetGlowTune("alpha"))
+	for _, layer in ipairs(orb.rc32fog) do
+		layer:SetAlpha(alpha)
+		if on then layer:Show() else layer:Hide() end
+	end
+	orb.rc32fogShown = on and true or false
+end
 local function RC32_SetGlowModel(glow)
 	local entry = orbClassColors[charClassNumber] or orbClassColors[0]
 	local file = entry and entry.animation
+	if RC32_GlowUsesTextures() then
+		glow:SetAlpha(0)
+		RC32_ShowFog(glow.rc32orb, RC32_GlowWanted())
+		return RC32_GlowWanted()
+	end
+	if not RC32_GlowWanted() then
+		glow:SetAlpha(0)
+		return false
+	end
+	local display = RC32_GetGlowTune("source")
+	if display ~= 0 then
+		pcall(function() glow:ClearModel() end)
+		if pcall(function() glow:SetDisplayInfo(display) end) then
+			RC32_ApplyGlowTune(glow)
+			return true
+		end
+	end
 	if not file or glowMissing[file] then
 		glow:SetAlpha(0)
 		return false
 	end
-	local ok = pcall(glow.SetModel, glow, file)
-	if ok and glow.GetModelFileID then
-		local okID, id = pcall(glow.GetModelFileID, glow)
-		if okID and (id == nil or id == 0) then ok = false end
+	local ok
+	if glowAsset[file] ~= nil then
+		ok = RC32_TryGlowAsset(glow, glowAsset[file])
+	else
+		local id = GLOW_FILE_ID[file]
+		local first, second = file, id
+		if RC32_MODERN_UI then first, second = id, file end
+		for _, asset in ipairs({ first or false, second or false }) do
+			if asset and RC32_TryGlowAsset(glow, asset) then
+				glowAsset[file] = asset
+				ok = true
+				break
+			end
+		end
 	end
 	if not ok then
 		glowMissing[file] = true
@@ -1680,7 +1966,7 @@ local function RC32_SetGlowModel(glow)
 		glow:SetAlpha(0)
 		return false
 	end
-	glow:SetAlpha(1)
+	RC32_ApplyGlowTune(glow)
 	return true
 end
 
@@ -1689,12 +1975,15 @@ local function CreateGlow(orb)
 	glow:SetFrameStrata("BACKGROUND")
 	glow:SetFrameLevel(5)
 	glow:SetAllPoints(orb)
+	glow.rc32orb = orb
 	RC32_SetGlowModel(glow)
-	glow:SetScript("OnShow",function()
-		if RC32_SetGlowModel(glow) then
-			pcall(glow.SetModelScale, glow, 1)
-			pcall(glow.SetPosition, glow, 0, 0, 0)
-		end
+	glow:SetScript("OnShow",function() RC32_SetGlowModel(glow) end)
+	-- the modern engine loads the model a moment later and then forgets where
+	-- it was put: place it again once it has arrived
+	pcall(function()
+		glow:SetScript("OnModelLoaded", function()
+			if RC32_GlowWanted() then RC32_ApplyGlowTune(glow) end
+		end)
 	end)
 	orb.glow = glow
 end
@@ -1736,6 +2025,12 @@ local function CreateOrb(parent,name,size,fillTexture,galaxyTexture,offsetX,offs
 	orb.fontHolder = CreateFrame("FRAME",nil,orb)
 	orb.fontHolder:SetFrameStrata("LOW")
 	orb.fontHolder:SetFrameLevel(orb:GetFrameLevel() + 5)
+	-- Mistra's glow: a drifting fog over the orb, above the fill and the
+	-- swirls, below the numbers. "/rcm glow" turns it off and on.
+	CreateGlow(orb)
+	orb.glow:SetFrameStrata("LOW")
+	orb.glow:SetFrameLevel(math.max(1, orb.fontHolder:GetFrameLevel() - 1))
+	if orb.glow.EnableMouse then orb.glow:EnableMouse(false) end
 	orb.fontHolder:SetAllPoints(orb)
 	orb.fontHolder:EnableMouse(false)
 	orb.font1 = orb.fontHolder:CreateFontString(nil, "OVERLAY")
@@ -1766,8 +2061,10 @@ local function CreateOrb(parent,name,size,fillTexture,galaxyTexture,offsetX,offs
 	orb.tooltip = CreateFrame("GameTooltip","PlayerTooltip",nil,"GameToolTipTemplate")
 	orb:SetScript("OnEnter", function()
 		GameTooltip_SetDefaultAnchor(GameTooltip, UIParent)
-		if RC32className == "Druid" then
+		if RC32className == "Druid" and not RC32_MODERN_UI then
 			-- TacoTip/LibClassicInspector crashes on SetUnit for Druids after MoP 5.2
+			-- (not on Retail / WoW Forever, where the game's own tooltip is used:
+			-- it can show health in combat, which addon code can't read there)
 			-- Build a rich tooltip manually to match SetUnit style
 			GameTooltip:ClearLines()
 			RC32_BuildRichTooltip("player")
@@ -1974,7 +2271,7 @@ local function CreatePetOrb(parent,name,size,offsetX,offsetY,monitorFunc)
 	orb:SetScript("OnEnter", function()
 		if not UnitExists("pet") then return end
 		GameTooltip_SetDefaultAnchor(GameTooltip, UIParent)
-		if RC32className == "Druid" then
+		if RC32className == "Druid" and not RC32_MODERN_UI then
 			GameTooltip:ClearLines()
 			GameTooltip:AddLine(UnitName("pet"), 1, 1, 1)
 			local petType = UnitCreatureFamily("pet")
@@ -2087,20 +2384,56 @@ function RC32SetOrbScale(orbType, val)
 	end
 end
 
+-- The number box sits beside the mana orb. Its place is kept as an offset from
+-- the orb's center (in the orb's own units), so it stays put whatever its scale.
+-- Rotate turns it around the orb; Shift+drag puts it anywhere.
+local NUMBER_BOX_X, NUMBER_BOX_Y = 95, 50
+function RC32_PlaceNumberBox()
+	if not powerFrame or not manaOrb then return end
+	local data = RC32CharacterData and RC32CharacterData.powerFrame
+	local pos = data and data.boxPos
+	local x, y = pos and pos.x or NUMBER_BOX_X, pos and pos.y or NUMBER_BOX_Y
+	local s = powerFrame:GetScale()
+	if not s or s <= 0 then s = 1 end
+	powerFrame:ClearAllPoints()
+	powerFrame:SetPoint("CENTER", manaOrb, "CENTER", x / s, y / s)
+end
+local function RC32_RotateNumberBox(degrees)
+	if not powerFrame or not RC32CharacterData or not RC32CharacterData.powerFrame then return end
+	-- the slider's 0 is a saved 270; 0 leaves the box at Mistra's spot
+	local turn = (degrees - 270) % 360
+	local r = math.sqrt(NUMBER_BOX_X * NUMBER_BOX_X + NUMBER_BOX_Y * NUMBER_BOX_Y)
+	local a = math.atan2(NUMBER_BOX_Y, NUMBER_BOX_X) - math.rad(turn) -- clockwise
+	RC32CharacterData.powerFrame.boxPos = { x = r * math.cos(a), y = r * math.sin(a) }
+	RC32_PlaceNumberBox()
+end
+
 function RC32SetPowerTrackerRotation(degrees)
+	if not RC32AccountData then RC32AccountData = {} end
+	local changed = RC32AccountData.powerTrackerRotation ~= nil and RC32AccountData.powerTrackerRotation ~= degrees
 	if segmentedPowerTracker then
 		segmentedPowerTracker:SetRotation(degrees)
+	end
+	if segmentedPowerTracker or powerFrame then
 		-- Save to account-wide data so all characters share the same position
-		if not RC32AccountData then RC32AccountData = {} end
 		RC32AccountData.powerTrackerRotation = degrees
 	end
+	-- only when the slider is really moved: loading the saved value mustn't
+	-- undo a spot the box was dragged to
+	if changed then RC32_RotateNumberBox(degrees) end
 end
 
 function RC32SetPowerTrackerScale(val)
+	if not RC32AccountData then RC32AccountData = {} end
 	if segmentedPowerTracker then
 		safeSetScale(segmentedPowerTracker, val / 100)
+	end
+	if powerFrame then
+		powerFrame:SetScale(val / 100)
+		RC32_PlaceNumberBox()
+	end
+	if segmentedPowerTracker or powerFrame then
 		-- Save to account-wide data so all characters share the same scale
-		if not RC32AccountData then RC32AccountData = {} end
 		RC32AccountData.powerTrackerScale = val
 	end
 end
@@ -2370,6 +2703,13 @@ function RC32MonitorPowers(frame)
 		if comboPoints > 1 then
 			powerFrame.text:SetPoint("CENTER",1,0)
 		end
+		-- the "Max Stack Sound", once each time the points fill up
+		if comboPoints >= 5 and not frame.rc32full then
+			local soundIndex = RC32CharacterData.powerFrame.maxStackSound or 1
+			local soundId = RC32_MaxStackSounds[soundIndex] and RC32_MaxStackSounds[soundIndex].id or 0
+			if soundId > 0 then pcall(PlaySound, soundId, "Master") end
+		end
+		frame.rc32full = comboPoints >= 5
 		if comboPoints >=5 then
 			powerFrame.fontHolder.animGroup:Play()
 		else
@@ -2845,6 +3185,7 @@ local function checkDefaultsFromMemory()
 	if ShowBlizzPlayerFrameCheckButton then ShowBlizzPlayerFrameCheckButton:SetChecked(RC32CharacterData.defaultPlayerFrame.show) end
 	if ShowPetWarningCheckButton then ShowPetWarningCheckButton:SetChecked(RC32CharacterData.petWarningEnabled ~= false) end
 	if ShowDotTrackerCheckButton then ShowDotTrackerCheckButton:SetChecked(RC32CharacterData.dotTrackerEnabled ~= false) end
+	if AnimateOrbValuesCheckButton then AnimateOrbValuesCheckButton:SetChecked(RC32CharacterData.smoothing ~= false) end
 		
 	if not RC32CharacterData.petOrb.showValue then
 		petOrb.font3:Hide()
@@ -2883,24 +3224,8 @@ local function checkDefaultsFromMemory()
 		angelFrame:Hide()
 	end
 	
-	-- Handle segmented power tracker visibility
-	if segmentedPowerTracker then
-		if not RC32CharacterData.powerFrame.show then
-			segmentedPowerTracker:SetScript("OnUpdate", nil)
-			segmentedPowerTracker:Hide()
-		else
-			segmentedPowerTracker:SetScript("OnUpdate", RC32MonitorSegmentedPowers)
-			segmentedPowerTracker:Show()
-		end
-	end
-	
-	-- Legacy powerFrame handling (if still exists)
-	if powerFrame then
-		if not RC32CharacterData.powerFrame.show then
-			powerFrame:SetScript("OnUpdate",nil)
-			powerFrame:Hide()
-		end
-	end
+	-- Power tracker: the number box or the segments, whichever is chosen
+	RC32_ApplyPowerStyle()
 end
 
 -- Helper function to safely get color values with fallbacks
@@ -2934,6 +3259,7 @@ function RC32_ToggleHealthOrb(show)
 			segmentedPowerTracker:Hide()
 		end
 	end
+	RC32_ApplyPowerStyle()
 end
 
 function RC32_ToggleManaOrb(show)
@@ -2998,6 +3324,12 @@ local function updateColorsFromMemory()
 		-- Apply saved scale from account-wide data
 		local savedScale = RC32AccountData and RC32AccountData.powerTrackerScale or 75
 		safeSetScale(segmentedPowerTracker, savedScale / 100)
+	end
+	if powerFrame then
+		-- the number box: Mistra's size unless a scale was chosen, and its saved place
+		local boxScale = RC32AccountData and RC32AccountData.powerTrackerScale or 100
+		powerFrame:SetScale(boxScale / 100)
+		RC32_PlaceNumberBox()
 	end
 	
 	-- Initialize scale sliders with saved values (inverted for vertical sliders)
@@ -3104,22 +3436,25 @@ function TryNewTextures(fillTexture,swirlTexture)
 end
 
 local function checkShapeShiftInfo()
-		local form = GetShapeshiftForm()
+		-- Which form: go by the resource in use (rage = bear, energy = cat). The
+		-- form's slot number depends on which forms the druid has learned so far
+		-- (no Aquatic Form yet and Cat Form is slot 2, not 3), so it can't be trusted.
 		local druidFormTable = RC32CharacterData.manaOrb
-		local changeOcurred = true
-		if form == 1 then
+		local resource = RC32_PlayerPowerType()
+		if resource == 1 then
 			druidFormTable = RC32CharacterData.druidColors.bear
-			previousPowerValue = RC32_Readable(RC32_UnitPower("player", RC32_POWER_RAGE), 0)
-		elseif form == 3 then
+		elseif resource == 3 then
 			druidFormTable = RC32CharacterData.druidColors.cat
-			previousPowerValue = RC32_Readable(RC32_UnitPower("player", RC32_POWER_ENERGY), 0)
-		elseif form == 5 then
-			changeOcurred = false
-		elseif form == 0 then
-			druidFormTable = RC32CharacterData.manaOrb
-			previousPowerValue = RC32_Readable(RC32_UnitPower("player", RC32_POWER_MANA), 0)
 		end
+		-- start the fill from the new resource's level, not the old one's
+		local okP, level
+		if resource then okP, level = pcall(UnitPower, "player", resource) else okP, level = pcall(UnitPower, "player") end
+		previousPowerValue = RC32_Readable(okP and level or nil, 0)
 		RC32UpdateOrbColor(manaOrb,druidFormTable.orbColor,druidFormTable.galaxy,druidFormTable.font1,druidFormTable.font2)
+end
+
+RC32_OnPlayerPowerType = function()
+	if RC32className == "Druid" and RC32CharacterData and RC32CharacterData.druidColors then checkShapeShiftInfo() end
 end
 
 -- Border Color Functions
@@ -3411,13 +3746,203 @@ function InitializeManaOrbOptionsDropDown()
 end
 
 --alloc the orbs and assign them to the health/mana orb variables, make them both movable from the get-go for testing
--- The modern UI (Retail, WoW Forever) has its action bars higher up the
--- screen: the orbs start above them instead of behind them. Once you move
--- the orbs (Shift+drag), the game remembers where you put them.
-local orbStartY = RC32_MODERN_UI and 150 or 0
+-- The orbs start where Mistra's did: at the bottom of the screen, either side
+-- of the action bars. Once you move the orbs (Shift+drag), the game remembers
+-- where you put them.
+local orbStartY = 0
 healthOrb = CreateOrb(nil,"RC32_HealthOrb",defaultOrbSize,defaultTextures.healthOrb.fill,defaultTextures.healthOrb.rotation,-250,orbStartY,"BOTTOM",monitorHealth)
 manaOrb = CreateOrb(nil,"RC32_ManaOrb",defaultOrbSize,defaultTextures.manaOrb.fill,defaultTextures.manaOrb.rotation,250,orbStartY,"BOTTOM",monitorPower)
 petOrb = CreatePetOrb(healthOrb,"RC32_PetOrb",87,-95,70,nil)
+
+---------------------------------------------------------------------------------------------------------------------------------------------------------------
+-- Extra Power ("EP") orb, from Mistra's Diablo Orbs: a small orb beside the
+-- mana orb, built like the pet orb, with rage in its left half and energy in
+-- its right. For a druid it shows both whatever form they're in. On by default
+-- for druids only; other classes can switch it on.
+---------------------------------------------------------------------------------------------------------------------------------------------------------------
+local EP_SIZE, EP_FILL = 87, 85
+local function RC32_ExtraPowerData()
+	local c = RC32CharacterData
+	if not c then return nil end
+	if type(c.extraPowerOrb) ~= "table" then
+		c.extraPowerOrb = { enabled = (RC32className == "Druid"), showValue = false, showPercentage = true }
+	end
+	return c.extraPowerOrb
+end
+local function RC32_ExtraPowerHalf(orb, st, powerType, fill, key, x, point, fontPct, fontVal)
+	local ok, cur, mx, hidden = pcall(RC32_RawValues, "player", true, powerType)
+	if not ok then cur, mx, hidden = 0, 0, false end
+	if hidden then
+		-- hidden in combat on Retail / WoW Forever: the game draws the level itself
+		RC32_SecretFill(orb, key, fill, x, 0, point, fill:GetWidth(), EP_FILL, cur, mx)
+		RC32_PercentText(fontPct, RC32_PercentAny("player", true, powerType))
+		fontVal:SetText(RC32_ValueText(cur, cur, true))
+		st.prev = nil
+		return nil
+	end
+	RC32_PlainFill(orb, key, fill)
+	cur, mx = tonumber(cur) or 0, tonumber(mx) or 0
+	if mx <= 0 then
+		-- this class doesn't have the resource: an empty half
+		fill:SetHeight(1)
+		fill:SetTexCoord(0, 1, 1, 1)
+		fontPct:SetText("")
+		fontVal:SetText("")
+		st.prev = nil
+		return 0
+	end
+	local prev = st.prev
+	if not prev or st.max ~= mx or RC32CharacterData.smoothing == false then
+		prev = cur
+	else
+		local step = mx / 100
+		if prev < cur then prev = math.min(cur, prev + step) elseif prev > cur then prev = math.max(cur, prev - step) end
+	end
+	st.prev, st.max = prev, mx
+	local pct = prev / mx
+	if pct < 0 then pct = 0 elseif pct > 1 then pct = 1 end
+	fill:SetHeight(math.max(1, pct * EP_FILL))
+	fill:SetTexCoord(0, 1, 1 - pct, 1)
+	fontPct:SetText(math.floor(pct * 100))
+	fontVal:SetText(RC32_ValueText(cur, cur, true))
+	return pct
+end
+local function RC32_UpdateExtraPower(orb)
+	local a = RC32_ExtraPowerHalf(orb, orb.rc32rage, 1, orb.filling1, "rc32bar1", 3, "BOTTOMLEFT", orb.font1, orb.font3)
+	local b = RC32_ExtraPowerHalf(orb, orb.rc32energy, 3, orb.filling2, "rc32bar2", -3, "BOTTOMRIGHT", orb.font2, orb.font4)
+	local alpha = 0.2
+	if a and b then alpha = math.max(a, b) * 0.2 end
+	orb.galaxy1:SetAlpha(alpha)
+	orb.galaxy2:SetAlpha(alpha)
+	orb.galaxy3:SetAlpha(alpha)
+end
+-- its place is kept as an offset from the mana orb, like the number box's
+function RC32_PlaceExtraPowerOrb()
+	local orb = extraPowerOrb
+	if not orb then return end
+	local data = RC32_ExtraPowerData()
+	local pos = data and data.pos
+	-- Mistra's spot is 95,70; with the number box there it sits above the box
+	local x, y = 95, 70
+	if powerFrame and powerFrame:IsShown() then y = 125 end
+	if pos then x, y = pos.x, pos.y end
+	orb:ClearAllPoints()
+	orb:SetPoint("CENTER", manaOrb, "CENTER", x, y)
+end
+local function CreateExtraPowerOrb()
+	local size = EP_SIZE
+	local orb = CreateFrame("Frame", "RC32_ExtraPowerOrb", manaOrb)
+	orb:SetSize(size, size)
+	orb:SetFrameStrata("BACKGROUND")
+	orb.bg = orb:CreateTexture(nil, "OVERLAY")
+	orb.bg:SetTexture(images .. "orb_gloss3.tga")
+	orb.bg:SetAllPoints(orb)
+	orb.filling1 = orb:CreateTexture(nil, "BACKGROUND")
+	orb.filling1:SetTexture(images .. "petFilling_health.tga")
+	orb.filling1:SetPoint("BOTTOMLEFT", 3, 0)
+	orb.filling1:SetWidth(size / 2 - 3)
+	orb.filling1:SetHeight(size - 6)
+	orb.filling1:SetVertexColor(0.85, 0.12, 0.12, 1) -- rage
+	orb.filling2 = orb:CreateTexture(nil, "BACKGROUND")
+	orb.filling2:SetTexture(images .. "petFilling_power.tga")
+	orb.filling2:SetPoint("BOTTOMRIGHT", -3, 0)
+	orb.filling2:SetWidth(size / 2 - 3)
+	orb.filling2:SetHeight(size - 6)
+	orb.filling2:SetVertexColor(1, 0.85, 0.15, 1) -- energy
+	local gloss = CreateFrame("Frame", nil, orb)
+	gloss:SetAllPoints(orb)
+	gloss:SetFrameStrata("LOW")
+	local glossTex = gloss:CreateTexture(nil, "BACKGROUND")
+	glossTex:SetTexture(images .. "orb_gloss3.tga")
+	glossTex:SetAllPoints(gloss)
+	orb.divider = CreateFrame("Frame", nil, orb)
+	orb.divider.texture = orb.divider:CreateTexture(nil, "OVERLAY")
+	orb.divider.texture:SetTexture(images .. "middleBar.tga")
+	orb.divider:SetAllPoints(true)
+	orb.divider.texture:SetAllPoints(true)
+	orb.galaxy1 = CreateGalaxy(orb, RC32RotationTextureChoices[1] .. "1.tga", 36, size - 8, 0, 0)
+	orb.galaxy2 = CreateGalaxy(orb, RC32RotationTextureChoices[1] .. "2.tga", 22, size - 8, 0, 0)
+	orb.galaxy3 = CreateGalaxy(orb, RC32RotationTextureChoices[1] .. "3.tga", 29, size - 8, 0, 0)
+	orb.fontHolder = CreateFrame("Frame", nil, orb)
+	orb.fontHolder:SetFrameStrata("LOW")
+	orb.fontHolder:SetFrameLevel(orb:GetFrameLevel() + 5)
+	orb.fontHolder:SetAllPoints(orb)
+	for i = 1, 4 do
+		local fs = orb.fontHolder:CreateFontString(nil, "OVERLAY")
+		fs:SetFont(RC32CharacterData.font, (i <= 2) and 14 or 9, "THINOUTLINE")
+		fs:SetText("")
+		orb["font" .. i] = fs
+	end
+	orb.rc32rage, orb.rc32energy = {}, {}
+	makeFrameMovable(orb)
+	orb:SetScript("OnDragStop", function(self)
+		self:StopMovingOrSizing()
+		local px, py = self:GetCenter()
+		local mx, my = manaOrb:GetCenter()
+		local data = RC32_ExtraPowerData()
+		if px and mx and data then
+			-- a child of the mana orb: both are measured in the same units
+			data.pos = { x = px - mx, y = py - my }
+			RC32_PlaceExtraPowerOrb()
+		end
+	end)
+	orb:SetScript("OnEnter", function(self)
+		if not GameTooltip then return end
+		pcall(function()
+			GameTooltip:SetOwner(self, "ANCHOR_TOP")
+			GameTooltip:SetText("Extra power", 1, 0.82, 0)
+			GameTooltip:AddLine("Left: rage. Right: energy.", 1, 1, 1)
+			GameTooltip:AddLine("Shift+drag to move.", 0.7, 0.7, 0.7)
+			GameTooltip:Show()
+		end)
+	end)
+	orb:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+	orb:Hide()
+	return orb
+end
+extraPowerOrb = CreateExtraPowerOrb()
+
+-- shows or hides the EP orb and its numbers to match the settings
+function RC32_ApplyExtraPowerOrb()
+	local orb, data = extraPowerOrb, RC32_ExtraPowerData()
+	if not orb or not data then return end
+	local big, small = 14, 9
+	local values, percent = data.showValue and true or false, data.showPercentage and true or false
+	for i = 1, 4 do orb["font" .. i]:ClearAllPoints() end
+	if values and percent then
+		orb.font1:SetPoint("CENTER", -20, 5); orb.font2:SetPoint("CENTER", 20, 5)
+		orb.font3:SetPoint("CENTER", -20, -8); orb.font4:SetPoint("CENTER", 20, -8)
+	else
+		orb.font1:SetPoint("CENTER", -20, 0); orb.font2:SetPoint("CENTER", 20, 0)
+		orb.font3:SetPoint("CENTER", -20, 0); orb.font4:SetPoint("CENTER", 20, 0)
+		small = 11
+	end
+	orb.font1:SetFont(RC32CharacterData.font, big, "THINOUTLINE")
+	orb.font2:SetFont(RC32CharacterData.font, big, "THINOUTLINE")
+	orb.font3:SetFont(RC32CharacterData.font, small, "THINOUTLINE")
+	orb.font4:SetFont(RC32CharacterData.font, small, "THINOUTLINE")
+	for i = 1, 2 do if percent then orb["font" .. i]:Show() else orb["font" .. i]:Hide() end end
+	for i = 3, 4 do if values then orb["font" .. i]:Show() else orb["font" .. i]:Hide() end end
+	RC32_PlaceExtraPowerOrb()
+	if data.enabled then
+		orb:SetScript("OnUpdate", RC32_UpdateExtraPower)
+		orb:Show()
+	else
+		orb:SetScript("OnUpdate", nil)
+		orb:Hide()
+	end
+end
+-- key: "enabled", "showValue" or "showPercentage"
+function RC32_GetExtraPower(key)
+	local data = RC32_ExtraPowerData()
+	return data and data[key] and true or false
+end
+function RC32_SetExtraPower(key, on)
+	local data = RC32_ExtraPowerData()
+	if not data then return end
+	data[key] = on and true or false
+	RC32_ApplyExtraPowerOrb()
+end
 powerFrame = nil
 
 -- Define segment counts per class (MoP 5.4.8)
@@ -3502,6 +4027,67 @@ else
 		RC32MaxStackSoundLabelFrame:Hide()
 	end
 end
+-- Mistra's power tracker: a small box beside the mana orb with the number of
+-- combo points (or Holy Power, Soul Shards...) in it, flashing when full. It's
+-- the default; "/rcm power" switches to the segments around the health orb and back.
+local numberBoxClasses = { Rogue = true, Druid = true, Paladin = true, Warlock = true, Priest = true, Monk = true }
+if numSegments and numberBoxClasses[RC32className] then
+	powerFrame = createPowerFrame(images.."d32_powerFrame.tga",manaOrb,"PowerFrame",95,50,50,50)
+	-- above the Angel artwork (MEDIUM), which would otherwise cover it
+	powerFrame:SetFrameStrata("MEDIUM")
+	powerFrame:SetFrameLevel(manaOrb:GetFrameLevel() + 20)
+	powerFrame.backDrop:SetFrameStrata("MEDIUM")
+	powerFrame.backDrop:SetFrameLevel(powerFrame:GetFrameLevel() + 1)
+	powerFrame.fontHolder:SetFrameStrata("MEDIUM")
+	powerFrame.fontHolder:SetFrameLevel(powerFrame:GetFrameLevel() + 5)
+	makeFrameMovable(powerFrame)
+	-- remember where it's dragged to, as an offset from the mana orb
+	powerFrame:SetScript("OnDragStop", function(self)
+		self:StopMovingOrSizing()
+		local px, py = self:GetCenter()
+		local mx, my = manaOrb:GetCenter()
+		local pe, me = self:GetEffectiveScale(), manaOrb:GetEffectiveScale()
+		if px and mx and pe and me and me > 0 and RC32CharacterData and RC32CharacterData.powerFrame then
+			RC32CharacterData.powerFrame.boxPos = { x = (px * pe - mx * me) / me, y = (py * pe - my * me) / me }
+			RC32_PlaceNumberBox()
+		end
+	end)
+end
+
+-- Shows the chosen power tracker and hides the other one.
+function RC32_PowerStyle()
+	local style = RC32CharacterData and RC32CharacterData.powerFrame and RC32CharacterData.powerFrame.style
+	if style ~= "segments" and powerFrame then return "number" end
+	return "segments"
+end
+function RC32_ApplyPowerStyle()
+	local data = RC32CharacterData and RC32CharacterData.powerFrame
+	local on = not data or data.show ~= false
+	local style = RC32_PowerStyle()
+	if powerFrame then
+		if on and style == "number" then
+			powerFrame:SetScript("OnUpdate", RC32MonitorPowers)
+			powerFrame:Show()
+		else
+			powerFrame:SetScript("OnUpdate", nil)
+			powerFrame:Hide()
+		end
+	end
+	if segmentedPowerTracker then
+		local healthShown = not (RC32CharacterData and RC32CharacterData.healthOrb and RC32CharacterData.healthOrb.show == false)
+		if on and style == "segments" and healthShown then
+			segmentedPowerTracker:SetScript("OnUpdate", RC32MonitorSegmentedPowers)
+			segmentedPowerTracker:Show()
+		else
+			segmentedPowerTracker:SetScript("OnUpdate", nil)
+			segmentedPowerTracker:Hide()
+		end
+	end
+	-- the EP orb sits above the number box when that's showing
+	RC32_ApplyExtraPowerOrb()
+end
+RC32_ApplyPowerStyle()
+
 angelFrame = addArtwork(images.."d3_angel2test.tga",manaOrb,"AngelFrame",70,5,160,160)
 demonFrame = addArtwork(images.."d3_demon2test.tga",healthOrb,"DemonFrame",-90,5,160,160)
 makeFrameMovable(healthOrb)
@@ -3531,16 +4117,22 @@ do
 			{ name = "Agony",                spellId = 980,   saveKey = "dot_Agony" },
 			{ name = "Unstable Affliction",  spellId = 30108, saveKey = "dot_UnstableAffliction" },
 			{ name = "Doom",                 spellId = 603,   saveKey = "dot_Doom" },
+			{ name = "Siphon Life",          spellId = 18265, saveKey = "dot_SiphonLife" },
 		},
 		["Hunter"] = {
 			{ name = "Serpent Sting",  spellId = 1978,  saveKey = "dot_SerpentSting" },
 			{ name = "Black Arrow",    spellId = 3674,  saveKey = "dot_BlackArrow" },
+			{ name = "Explosive Shot", spellId = 53301, saveKey = "dot_ExplosiveShot" },
 		},
 		["Druid"] = {
 			{ name = "Moonfire",  spellId = 8921,   saveKey = "dot_Moonfire" },
 			{ name = "Sunfire",   spellId = 93402,  saveKey = "dot_Sunfire" },
 			{ name = "Rake",      spellId = 1822,   saveKey = "dot_Rake" },
 			{ name = "Rip",       spellId = 1079,   saveKey = "dot_Rip" },
+			{ name = "Insect Swarm", spellId = 5570, saveKey = "dot_InsectSwarm" },
+			-- Bear Form bleeds; Lacerate stacks (the count shows on its icon)
+			{ name = "Lacerate",  spellId = 33745,  saveKey = "dot_Lacerate" },
+			{ name = "Thrash",    spellId = 77758,  saveKey = "dot_Thrash" },
 		},
 		["Priest"] = {
 			{ name = "Shadow Word: Pain",  spellId = 589,   saveKey = "dot_SWPain" },
@@ -3549,16 +4141,21 @@ do
 		},
 		["Mage"] = {
 			{ name = "Living Bomb",    spellId = 44457,  saveKey = "dot_LivingBomb" },
+			{ name = "Ignite",         spellId = 12654,  saveKey = "dot_Ignite" },
+			{ name = "Pyroblast",      spellId = 11366,  saveKey = "dot_Pyroblast" },
 			{ name = "Nether Tempest", spellId = 114923, saveKey = "dot_NetherTempest" },
 			{ name = "Frost Bomb",     spellId = 112948, saveKey = "dot_FrostBomb" },
 		},
 		["Warrior"] = {
 			{ name = "Rend",         spellId = 772,    saveKey = "dot_Rend" },
 			{ name = "Deep Wounds",  spellId = 115767, saveKey = "dot_DeepWounds" },
+			-- the same debuff under its older spell ID (only one of the two gets a box)
+			{ name = "Deep Wounds",  spellId = 12721,  saveKey = "dot_DeepWounds" },
 		},
 		["Rogue"] = {
 			{ name = "Rupture",  spellId = 1943, saveKey = "dot_Rupture" },
 			{ name = "Garrote",  spellId = 703,  saveKey = "dot_Garrote" },
+			{ name = "Deadly Poison", spellId = 2818, saveKey = "dot_DeadlyPoison" }, -- stacks
 		},
 		["Paladin"] = {
 			{ name = "Censure",  spellId = 31803, saveKey = "dot_Censure" },
@@ -3585,9 +4182,12 @@ do
 	if myDoTs and #myDoTs > 0 then
 		-- Filter to only spells that exist in this game version
 		local validDoTs = {}
+		local seenDoT = {}
 		for _, dot in ipairs(myDoTs) do
 			local spellName, _, spellIcon = GetSpellInfo(dot.spellId)
-			if spellName and spellIcon then
+			-- one box per debuff, even when it's listed under two spell IDs
+			if spellName and spellIcon and not seenDoT[spellName] then
+				seenDoT[spellName] = true
 				table.insert(validDoTs, dot)
 			end
 		end
@@ -3649,6 +4249,13 @@ do
 				timer:SetTextColor(1, 1, 1, 1)
 				timer:SetText("")
 
+				-- Stack count (Lacerate and the like), bottom right like the game's own
+				local stacks = textOverlay:CreateFontString(nil, "OVERLAY")
+				stacks:SetFont("Fonts\\FRIZQT__.TTF", 14, "THICKOUTLINE")
+				stacks:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", -1, 1)
+				stacks:SetTextColor(1, 0.82, 0, 1)
+				stacks:SetText("")
+
 				-- Expiring glow (flashes when ≤5 seconds remain)
 				local glow = textOverlay:CreateTexture(nil, "OVERLAY")
 				glow:SetPoint("TOPLEFT", box, "TOPLEFT", -6, 6)
@@ -3675,7 +4282,7 @@ do
 					end
 				end)
 
-				trackerFrames[i] = {box=box, timer=timer, cooldown=cooldown, glow=glow, name=info.name, saveKey=info.saveKey, defaultX=defaultX}
+				trackerFrames[i] = {box=box, timer=timer, cooldown=cooldown, glow=glow, name=(GetSpellInfo(info.spellId)) or info.name, saveKey=info.saveKey, defaultX=defaultX, stacks=stacks, icon=icon, iconFile=select(3, GetSpellInfo(info.spellId))}
 			end
 
 			-- Apply saved positions/scale (called after ADDON_LOADED)
@@ -3744,14 +4351,17 @@ do
 			local function getDebuffInfo(spellName)
 				local idx = 1
 				while true do
-					local name, _, _, _, duration, expirationTime, caster = UnitDebuff("target", idx)
+					local name, _, count, _, duration, expirationTime, caster = UnitDebuff("target", idx)
 					if not name then break end
-					-- hidden in combat on Retail / WoW Forever: can't tell, show nothing
-					if RC32_Secret(name) or RC32_Secret(caster) or RC32_Secret(expirationTime) then return nil end
+					-- hidden in combat on Retail / WoW Forever: can't tell which is which
+					if RC32_Secret(name) or RC32_Secret(caster) or RC32_Secret(expirationTime) then
+						RC32_AuraState.hidden = true
+						return nil
+					end
 					if name == spellName and caster == "player" then
 						local rem = expirationTime - GetTime()
 						if rem > 0 then
-							return rem, duration, expirationTime
+							return rem, duration, expirationTime, count
 						end
 						return 0, 0, 0
 					end
@@ -3771,6 +4381,79 @@ do
 				end
 			end
 
+			-- In combat on Retail / WoW Forever the game hides which debuff is
+			-- which, so the icons can't each watch for their own spell. What an
+			-- addon may still be given there is the list of your debuffs on the
+			-- target, to show as they are: their icon and their timer, drawn by
+			-- the game. So in that case the boxes show your debuffs in the game's
+			-- order, each with its own icon and a countdown. If the game refuses
+			-- even that, the boxes stay empty until the fight is over.
+			local genericOn, genericRetry = false, 0
+			local function leaveGeneric()
+				if not genericOn then return end
+				genericOn = false
+				for _, tf in ipairs(trackerFrames) do
+					if tf.iconFile then tf.icon:SetTexture(tf.iconFile) end
+					tf.stacks:SetText("")
+					pcall(function() tf.cooldown:SetHideCountdownNumbers(true) end)
+					pcall(function() tf.cooldown:Clear() end)
+					tf.lastStart = nil
+				end
+			end
+			local function showGeneric(now)
+				if now < genericRetry then return false end
+				local getAuras = C_UnitAuras and C_UnitAuras.GetUnitAuras
+				if not getAuras then
+					RC32_AuraState.generic = "this client has no aura list call"
+					genericRetry = now + 3600
+					return false
+				end
+				local ok, list = pcall(getAuras, "target", "HARMFUL|PLAYER", #trackerFrames)
+				if not ok or type(list) ~= "table" then
+					RC32_AuraState.generic = "refused: " .. tostring(list)
+					genericRetry = now + 5
+					return false
+				end
+				local drawn = 0
+				for i, tf in ipairs(trackerFrames) do
+					local okA, aura = pcall(function() return list[i] end)
+					local shown = false
+					if okA and aura then
+						-- the timer, drawn by the game from a value the addon can't read
+						shown = pcall(function()
+							local d = C_UnitAuras.GetAuraDuration("target", aura.auraInstanceID)
+							if not d then error("no duration") end
+							tf.cooldown:SetCooldownFromDurationObject(d)
+						end) or pcall(function()
+							tf.cooldown:SetCooldownFromExpirationTime(aura.expirationTime, aura.duration)
+						end)
+						if shown then
+							-- stacks: text made by the game, shown without being read
+							tf.stacks:SetText("")
+							if not pcall(function()
+								tf.stacks:SetText(C_UnitAuras.GetAuraApplicationDisplayCount("target", aura.auraInstanceID, 2, 99))
+							end) then
+								pcall(function() tf.stacks:SetText(aura.applications) end)
+							end
+							pcall(function() tf.cooldown:SetHideCountdownNumbers(false) end)
+							-- its own icon if the game allows; else the box keeps its usual one
+							pcall(function() tf.icon:SetTexture(aura.icon) end)
+						end
+					end
+					if shown then
+						drawn = drawn + 1
+						tf.timer:SetText("")
+						tf.glow:Hide()
+						tf.box:Show()
+					else
+						tf.box:Hide()
+					end
+				end
+				genericOn = true
+				RC32_AuraState.generic = "works (" .. drawn .. " shown)"
+				return true
+			end
+
 			-- Throttled OnUpdate scanner
 			local elapsed_acc = 0
 			local dotMonitor = CreateFrame("Frame")
@@ -3780,10 +4463,17 @@ do
 				if elapsed_acc < 0.1 then return end
 				elapsed_acc = 0
 				local now = GetTime()
+				RC32_AuraState.hidden = false
+				getDebuffInfo("") -- finds out whether they're hidden right now
+				if RC32_AuraState.hidden then
+					if showGeneric(now) then return end
+				end
+				leaveGeneric()
 				for i, tf in ipairs(trackerFrames) do
-					local rem, duration, expirationTime = getDebuffInfo(tf.name)
+					local rem, duration, expirationTime, count = getDebuffInfo(tf.name)
 					if rem and rem > 0 then
 						tf.box:Show()
+						tf.stacks:SetText((type(count) == "number" and count > 1) and count or "")
 						tf.timer:SetText(string.format("%.0f", rem))
 						-- Set cooldown swipe (startTime, duration)
 						if duration and duration > 0 then
@@ -4514,9 +5204,14 @@ do
 		pcall(function() ef:RegisterEvent("UNIT_CONNECTION") end)      -- disconnect
 		pcall(function() ef:RegisterEvent("INCOMING_RESURRECT_CHANGED") end)
 		pcall(function() ef:RegisterEvent("UNIT_AURA") end)            -- aura changes on death
-		-- Retail and WoW Forever don't let addons use the combat log (registering
-		-- it is an error there); the OnUpdate scan below catches deaths anyway.
-		pcall(ef.RegisterEvent, ef, "COMBAT_LOG_EVENT_UNFILTERED")
+		-- Retail and WoW Forever don't let addons use the combat log. Even trying
+		-- to register it is a forbidden action there: the game puts up its
+		-- "blocked from an action only available to the Blizzard UI" popup, and
+		-- pcall doesn't stop that. So it's not attempted on those clients; the
+		-- OnUpdate scan below catches deaths anyway.
+		if not RC32_MODERN_UI then
+			pcall(ef.RegisterEvent, ef, "COMBAT_LOG_EVENT_UNFILTERED")
+		end
 		ef:SetScript("OnEvent", function(self, event, ...)
 			if event == "PLAYER_REGEN_DISABLED" and RC32_ArmBattleRez then
 				RC32_ArmBattleRez()
@@ -4964,6 +5659,25 @@ function RC32_UpdatePetWarning()
 end
 
 
+-- Track Combat: the health orb (and the pet orb's health half) wear the combat
+-- colors during a fight and the normal ones outside it. One function decides,
+-- from whether there's a fight right now, so ticking the box out of combat
+-- doesn't turn the orb red.
+RC32_inCombat = InCombatLockdown and InCombatLockdown() and true or false
+function RC32_ApplyCombatColor()
+	if not (RC32CharacterData and RC32CharacterData.combat and healthOrb) then return end
+	local c = RC32CharacterData
+	if c.combat.enabled and RC32_inCombat then
+		RC32UpdateOrbColor(healthOrb, c.combat.orbColor, c.combat.galaxy, c.combat.font1, c.combat.font2)
+		local r, g, b = safeColor(c.combat.orbColor)
+		if petOrb then petOrb.filling1:SetVertexColor(r, g, b, 1) end
+	else
+		RC32UpdateOrbColor(healthOrb, c.healthOrb.orbColor, c.healthOrb.galaxy, c.healthOrb.font1, c.healthOrb.font2)
+		local r, g, b = safeColor(c.healthOrb.orbColor)
+		if petOrb then petOrb.filling1:SetVertexColor(r, g, b, 1) end
+	end
+end
+
 local eventFrame = CreateFrame("Frame")
 eventFrame:RegisterEvent("ADDON_LOADED")
 eventFrame:RegisterEvent("VARIABLES_LOADED")
@@ -4987,6 +5701,13 @@ end
 local flagHide_PetFrame = false
 function eventFrame:OnEvent(event,arg1,arg2)
 	if event == "ADDON_LOADED" then
+		-- This event fires for every addon that loads, Blizzard's own load-on-
+		-- demand ones included, at login and later (in combat too). Only this
+		-- addon's own load matters: its saved settings are ready then. Setting
+		-- everything up again for each of the others re-did the Blizzard player
+		-- frame, the orb scales and the pet orb at moments the game doesn't allow.
+		if arg1 ~= RC32_ADDON_NAME then return end
+		self:UnregisterEvent("ADDON_LOADED")
 		checkDefaultsFromMemory()
 		handlePlayerFrame(RC32CharacterData.defaultPlayerFrame.show)
 		updateColorsFromMemory()
@@ -5029,20 +5750,11 @@ function eventFrame:OnEvent(event,arg1,arg2)
 			previousPowerValue = 0
 		end
 	elseif event == "PLAYER_REGEN_DISABLED" then
-		if RC32CharacterData.combat.enabled then
-			RC32UpdateOrbColor(healthOrb,RC32CharacterData.combat.orbColor,RC32CharacterData.combat.galaxy,RC32CharacterData.combat.font1,RC32CharacterData.combat.font2)
-			local cr, cg, cb, ca = safeColor(RC32CharacterData.combat.orbColor)
-			petOrb.filling1:SetVertexColor(cr, cg, cb, 1)
-			-- Power tracker stays class color (no change)
-		end
+		RC32_inCombat = true
+		if RC32CharacterData.combat.enabled then RC32_ApplyCombatColor() end
 	elseif event == "PLAYER_REGEN_ENABLED" then
-		if RC32CharacterData.combat.enabled then
-			-- Use saved color for health orb when out of combat
-			RC32UpdateOrbColor(healthOrb, RC32CharacterData.healthOrb.orbColor, RC32CharacterData.healthOrb.galaxy, RC32CharacterData.healthOrb.font1, RC32CharacterData.healthOrb.font2)
-			local hr, hg, hb, ha = safeColor(RC32CharacterData.healthOrb.orbColor)
-			petOrb.filling1:SetVertexColor(hr, hg, hb, 1)
-			-- Power tracker stays class color (no change needed)
-		end
+		RC32_inCombat = false
+		if RC32CharacterData.combat.enabled then RC32_ApplyCombatColor() end
 	elseif event == "UPDATE_SHAPESHIFT_FORM" then
 		checkShapeShiftInfo()
 	elseif event == "UNIT_PET" then
@@ -5089,6 +5801,74 @@ end
 
 eventFrame:SetScript("OnEvent",eventFrame.OnEvent)
 
+-- The newer settings, each with one function that the slash commands and the
+-- game's options page (RC32Options.lua) both use. "say" prints the result in chat.
+function RC32_GetSwirls()
+	return RC32CharacterData.swirls == "clipped" and "clipped" or "classic"
+end
+function RC32_SetSwirls(style, say)
+	RC32CharacterData.swirls = (style == "clipped") and "clipped" or "classic"
+	if not say then return end
+	if RC32CharacterData.swirls == "clipped" then
+		print("|cFF00FF00[RCDiabloOrbs]|r Swirls: only over the filled part of the orb.")
+	else
+		print("|cFF00FF00[RCDiabloOrbs]|r Swirls: classic, over the whole orb, fading as it empties.")
+	end
+end
+function RC32_HasPowerTracker()
+	return (powerFrame or segmentedPowerTracker) and true or false
+end
+function RC32_HasPowerNumberBox()
+	return powerFrame and true or false
+end
+function RC32_SetPowerStyle(style, say)
+	RC32CharacterData.powerFrame.style = (style == "segments") and "segments" or "number"
+	RC32_ApplyPowerStyle()
+	if not say then return end
+	if not RC32_HasPowerTracker() then
+		print("|cFF00FF00[RCDiabloOrbs]|r This class has no power tracker.")
+	elseif RC32_PowerStyle() == "number" then
+		print("|cFF00FF00[RCDiabloOrbs]|r Power tracker: the number box beside the mana orb (Shift+drag to move it).")
+	else
+		print("|cFF00FF00[RCDiabloOrbs]|r Power tracker: the segments around the health orb.")
+	end
+end
+function RC32_GetGlow()
+	return RC32_GlowWanted()
+end
+-- /rcm glowtune: change one placement value, or with no key put them all back
+function RC32_SetGlowTune(key, value)
+	if not RC32AccountData then RC32AccountData = {} end
+	if key == nil then
+		RC32AccountData.glowTune = nil
+	else
+		if type(value) ~= "number" then return end
+		RC32AccountData.glowTune = RC32AccountData.glowTune or {}
+		RC32AccountData.glowTune[key] = value
+	end
+	for _, orb in ipairs({ healthOrb, manaOrb }) do
+		if orb and orb.glow then RC32_SetGlowModel(orb.glow) end
+	end
+end
+function RC32_SetGlow(on, say)
+	on = on and true or false
+	RC32CharacterData.glow = on
+	local shown = false
+	for _, orb in ipairs({ healthOrb, manaOrb }) do
+		if orb and orb.glow and RC32_SetGlowModel(orb.glow) then
+			shown = true
+		end
+	end
+	if not say then return end
+	if not on then
+		print("|cFF00FF00[RCDiabloOrbs]|r Orb glow: off.")
+	elseif shown then
+		print("|cFF00FF00[RCDiabloOrbs]|r Orb glow: on.")
+	else
+		print("|cFF00FF00[RCDiabloOrbs]|r Orb glow: on, but this game client doesn't have the glow effect, so nothing is drawn.")
+	end
+end
+
 --slash command method	
 local function CommandFunc(cmd)
 	if cmd == "disable" then
@@ -5101,10 +5881,71 @@ local function CommandFunc(cmd)
 		manaOrb:SetScript("OnUpdate",monitorPower)
 		healthOrb:Show()
 		manaOrb:Show()
+	elseif cmd == "swirls" or cmd == "swirls classic" or cmd == "swirls clipped" then
+		local want = cmd:match("^swirls%s+(%a+)$")
+		if not want then want = RC32_GetSwirls() == "clipped" and "classic" or "clipped" end
+		RC32_SetSwirls(want, true)
+	elseif cmd == "power" or cmd == "power number" or cmd == "power segments" then
+		local want = cmd:match("^power%s+(%a+)$")
+		if not want then want = RC32_PowerStyle() == "number" and "segments" or "number" end
+		RC32_SetPowerStyle(want, true)
+	elseif cmd == "glow" or cmd == "glow on" or cmd == "glow off" then
+		local want = cmd:match("^glow%s+(%a+)$")
+		local on
+		if want then on = (want == "on") else on = not RC32_GetGlow() end
+		RC32_SetGlow(on, true)
+	elseif cmd == "options" or cmd == "config" or cmd == "settings" then
+		if RC32_OpenGameOptions then RC32_OpenGameOptions() end
+	elseif cmd == "ep" or cmd:match("^ep%s") then
+		local want = cmd:match("^ep%s+(%a+)")
+		local on
+		if want == "on" or want == "off" then on = (want == "on") else on = not RC32_GetExtraPower("enabled") end
+		RC32_SetExtraPower("enabled", on)
+		print("|cFF00FF00[RCDiabloOrbs]|r Extra power orb: " .. (on and "on (rage left, energy right; Shift+drag to move)." or "off."))
+	elseif cmd == "glowtune" then
+		if RC32_ToggleGlowTuner then RC32_ToggleGlowTuner() end
+	elseif cmd == "debug" then
+		local function show(label, fn, ...)
+			local res = { pcall(fn, ...) }
+			local out = {}
+			for i = 2, #res do out[#out + 1] = RC32_Secret(res[i]) and "<hidden>" or tostring(res[i]) end
+			print("  " .. label .. ": " .. (res[1] and table.concat(out, ", ") or ("error: " .. tostring(res[2]))))
+		end
+		print("|cFF00FF00[RCDiabloOrbs]|r debug (" .. tostring(RC32className) .. ", interface " .. tostring(RC32_TOC_VERSION) .. ", " .. (RC32_inCombat and "in combat" or "out of combat") .. ")")
+		show("main resource per the game", UnitPowerType, "player")
+		show("resource the orb uses", RC32_PlayerPowerType)
+		show("form slot", GetShapeshiftForm)
+		print("  form spell: " .. tostring(RC32_FormState.spell))
+		show("power (default)", UnitPower, "player")
+		show("mana", UnitPower, "player", 0)
+		show("rage", UnitPower, "player", 1)
+		show("energy", UnitPower, "player", 3)
+		show("energy max", UnitPowerMax, "player", 3)
+		show("combo points", UnitPower, "player", 4)
+		show("health", UnitHealth, "player")
+		print("  DoT tracker in combat: " .. tostring(RC32_AuraState.generic))
+		print("  glow wanted: " .. tostring(RC32_GlowWanted()) .. ", power tracker: " .. tostring(RC32_PowerStyle()) .. ", swirls: " .. tostring(RC32_GetSwirls()))
+	elseif cmd == "blocked" then
+		local list = RC32_BlockedActions
+		if #list == 0 and RC32AccountData and RC32AccountData.blockedActions then list = RC32AccountData.blockedActions end
+		if #list == 0 then
+			print("|cFF00FF00[RCDiabloOrbs]|r No blocked actions recorded.")
+		end
+		for i, e in ipairs(list) do
+			print("|cFF00FF00[RCDiabloOrbs]|r " .. i .. ". |cFFFFCC00" .. tostring(e.what) .. "|r (" .. tostring(e.kind) .. (e.combat and ", in combat" or ", out of combat") .. ")")
+			if e.stack and e.stack ~= "" then print(e.stack) end
+		end
 	elseif cmd == "help" then
-		
-	else
+		print("|cFF00FF00[RCDiabloOrbs]|r /rcm blocked lists actions the game stopped the addon from doing.")
+		print("|cFF00FF00[RCDiabloOrbs]|r /rcm glow turns the orb glow off and on. /rcm glowtune opens sliders to place the glow. /rcm ep switches the extra power orb (rage and energy) on and off.")
+		print("|cFF00FF00[RCDiabloOrbs]|r /rcm options opens the RC Diablo Orbs page in the game's Options.")
+		print("|cFF00FF00[RCDiabloOrbs]|r /rcm opens the options page (or the original orb window, if that is chosen on the page). /rcm window shows or hides the original orb window (colors and textures). /rcm power switches the power tracker (number box or segments). /rcm swirls switches the swirl style (classic or clipped). /rcm disable and /rcm enable hide and show the orbs.")
+	elseif cmd == "window" or cmd == "orbs" or cmd == "colors" or cmd == "colours" then
 		Handle_RC32GUI()
+	else
+		-- the page in the game's Options, or the original orb window if that's
+		-- chosen as the default on the page
+		if RC32_OpenConfig then RC32_OpenConfig() else Handle_RC32GUI() end
 	end
 end
 
