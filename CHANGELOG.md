@@ -1,5 +1,7 @@
 # RC Diablo Orbs 2.1.9.3
 
+- DoT tracker: added Insect Swarm, Siphon Life, Explosive Shot, Ignite, Pyroblast, Deadly Poison and the older Deep Wounds; debuffs are matched by the game's own spell name (so "Curse of Agony" and translated clients work).
+- DoT tracker: druid Bear Form bleeds (Lacerate, Thrash) are tracked, and a debuff's stack count shows on its icon.
 - **Extra Power orb** from Mistra's Diablo Orbs: a small orb beside the mana orb with rage in its left half and energy in its right. On by default for druids; `/rcm ep`, the options page or the orb window switch it. Shift+drag to move it.
 - WoW Forever / Retail: the orbs now start at the bottom of the screen, where Mistra's did (orbs you have already moved stay where they are).
 - WoW Forever / Retail: the orb glow is drawn from the addon's own swirl pictures (the fog model shows as a white shape there). `/rcm glowtune` sets its strength.

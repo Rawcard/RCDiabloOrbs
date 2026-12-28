@@ -773,7 +773,7 @@ local function CreateWelcomePopup()
 		"    |cFF9482C9Warlock|r - Corruption, Immolate, Agony,\n" ..
 		"      Unstable Affliction, Doom\n" ..
 		"    |cFFFF7D0AHunter|r - Serpent Sting, Black Arrow\n" ..
-		"    |cFFFF7D0ADruid|r - Moonfire, Sunfire, Rake, Rip\n" ..
+		"    |cFFFF7D0ADruid|r - Moonfire, Sunfire, Rake, Rip, Lacerate, Thrash\n" ..
 		"    |cFFFFFFFFPriest|r - Shadow Word: Pain, Vampiric Touch,\n" ..
 		"      Devouring Plague\n" ..
 		"    |cFF69CCF0Mage|r - Living Bomb, Nether Tempest, Frost Bomb\n" ..
@@ -4117,16 +4117,22 @@ do
 			{ name = "Agony",                spellId = 980,   saveKey = "dot_Agony" },
 			{ name = "Unstable Affliction",  spellId = 30108, saveKey = "dot_UnstableAffliction" },
 			{ name = "Doom",                 spellId = 603,   saveKey = "dot_Doom" },
+			{ name = "Siphon Life",          spellId = 18265, saveKey = "dot_SiphonLife" },
 		},
 		["Hunter"] = {
 			{ name = "Serpent Sting",  spellId = 1978,  saveKey = "dot_SerpentSting" },
 			{ name = "Black Arrow",    spellId = 3674,  saveKey = "dot_BlackArrow" },
+			{ name = "Explosive Shot", spellId = 53301, saveKey = "dot_ExplosiveShot" },
 		},
 		["Druid"] = {
 			{ name = "Moonfire",  spellId = 8921,   saveKey = "dot_Moonfire" },
 			{ name = "Sunfire",   spellId = 93402,  saveKey = "dot_Sunfire" },
 			{ name = "Rake",      spellId = 1822,   saveKey = "dot_Rake" },
 			{ name = "Rip",       spellId = 1079,   saveKey = "dot_Rip" },
+			{ name = "Insect Swarm", spellId = 5570, saveKey = "dot_InsectSwarm" },
+			-- Bear Form bleeds; Lacerate stacks (the count shows on its icon)
+			{ name = "Lacerate",  spellId = 33745,  saveKey = "dot_Lacerate" },
+			{ name = "Thrash",    spellId = 77758,  saveKey = "dot_Thrash" },
 		},
 		["Priest"] = {
 			{ name = "Shadow Word: Pain",  spellId = 589,   saveKey = "dot_SWPain" },
@@ -4135,16 +4141,21 @@ do
 		},
 		["Mage"] = {
 			{ name = "Living Bomb",    spellId = 44457,  saveKey = "dot_LivingBomb" },
+			{ name = "Ignite",         spellId = 12654,  saveKey = "dot_Ignite" },
+			{ name = "Pyroblast",      spellId = 11366,  saveKey = "dot_Pyroblast" },
 			{ name = "Nether Tempest", spellId = 114923, saveKey = "dot_NetherTempest" },
 			{ name = "Frost Bomb",     spellId = 112948, saveKey = "dot_FrostBomb" },
 		},
 		["Warrior"] = {
 			{ name = "Rend",         spellId = 772,    saveKey = "dot_Rend" },
 			{ name = "Deep Wounds",  spellId = 115767, saveKey = "dot_DeepWounds" },
+			-- the same debuff under its older spell ID (only one of the two gets a box)
+			{ name = "Deep Wounds",  spellId = 12721,  saveKey = "dot_DeepWounds" },
 		},
 		["Rogue"] = {
 			{ name = "Rupture",  spellId = 1943, saveKey = "dot_Rupture" },
 			{ name = "Garrote",  spellId = 703,  saveKey = "dot_Garrote" },
+			{ name = "Deadly Poison", spellId = 2818, saveKey = "dot_DeadlyPoison" }, -- stacks
 		},
 		["Paladin"] = {
 			{ name = "Censure",  spellId = 31803, saveKey = "dot_Censure" },
@@ -4171,9 +4182,12 @@ do
 	if myDoTs and #myDoTs > 0 then
 		-- Filter to only spells that exist in this game version
 		local validDoTs = {}
+		local seenDoT = {}
 		for _, dot in ipairs(myDoTs) do
 			local spellName, _, spellIcon = GetSpellInfo(dot.spellId)
-			if spellName and spellIcon then
+			-- one box per debuff, even when it's listed under two spell IDs
+			if spellName and spellIcon and not seenDoT[spellName] then
+				seenDoT[spellName] = true
 				table.insert(validDoTs, dot)
 			end
 		end
@@ -4235,6 +4249,13 @@ do
 				timer:SetTextColor(1, 1, 1, 1)
 				timer:SetText("")
 
+				-- Stack count (Lacerate and the like), bottom right like the game's own
+				local stacks = textOverlay:CreateFontString(nil, "OVERLAY")
+				stacks:SetFont("Fonts\\FRIZQT__.TTF", 14, "THICKOUTLINE")
+				stacks:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", -1, 1)
+				stacks:SetTextColor(1, 0.82, 0, 1)
+				stacks:SetText("")
+
 				-- Expiring glow (flashes when ≤5 seconds remain)
 				local glow = textOverlay:CreateTexture(nil, "OVERLAY")
 				glow:SetPoint("TOPLEFT", box, "TOPLEFT", -6, 6)
@@ -4261,7 +4282,7 @@ do
 					end
 				end)
 
-				trackerFrames[i] = {box=box, timer=timer, cooldown=cooldown, glow=glow, name=info.name, saveKey=info.saveKey, defaultX=defaultX, icon=icon, iconFile=select(3, GetSpellInfo(info.spellId))}
+				trackerFrames[i] = {box=box, timer=timer, cooldown=cooldown, glow=glow, name=(GetSpellInfo(info.spellId)) or info.name, saveKey=info.saveKey, defaultX=defaultX, stacks=stacks, icon=icon, iconFile=select(3, GetSpellInfo(info.spellId))}
 			end
 
 			-- Apply saved positions/scale (called after ADDON_LOADED)
@@ -4330,7 +4351,7 @@ do
 			local function getDebuffInfo(spellName)
 				local idx = 1
 				while true do
-					local name, _, _, _, duration, expirationTime, caster = UnitDebuff("target", idx)
+					local name, _, count, _, duration, expirationTime, caster = UnitDebuff("target", idx)
 					if not name then break end
 					-- hidden in combat on Retail / WoW Forever: can't tell which is which
 					if RC32_Secret(name) or RC32_Secret(caster) or RC32_Secret(expirationTime) then
@@ -4340,7 +4361,7 @@ do
 					if name == spellName and caster == "player" then
 						local rem = expirationTime - GetTime()
 						if rem > 0 then
-							return rem, duration, expirationTime
+							return rem, duration, expirationTime, count
 						end
 						return 0, 0, 0
 					end
@@ -4373,6 +4394,7 @@ do
 				genericOn = false
 				for _, tf in ipairs(trackerFrames) do
 					if tf.iconFile then tf.icon:SetTexture(tf.iconFile) end
+					tf.stacks:SetText("")
 					pcall(function() tf.cooldown:SetHideCountdownNumbers(true) end)
 					pcall(function() tf.cooldown:Clear() end)
 					tf.lastStart = nil
@@ -4406,6 +4428,13 @@ do
 							tf.cooldown:SetCooldownFromExpirationTime(aura.expirationTime, aura.duration)
 						end)
 						if shown then
+							-- stacks: text made by the game, shown without being read
+							tf.stacks:SetText("")
+							if not pcall(function()
+								tf.stacks:SetText(C_UnitAuras.GetAuraApplicationDisplayCount("target", aura.auraInstanceID, 2, 99))
+							end) then
+								pcall(function() tf.stacks:SetText(aura.applications) end)
+							end
 							pcall(function() tf.cooldown:SetHideCountdownNumbers(false) end)
 							-- its own icon if the game allows; else the box keeps its usual one
 							pcall(function() tf.icon:SetTexture(aura.icon) end)
@@ -4441,9 +4470,10 @@ do
 				end
 				leaveGeneric()
 				for i, tf in ipairs(trackerFrames) do
-					local rem, duration, expirationTime = getDebuffInfo(tf.name)
+					local rem, duration, expirationTime, count = getDebuffInfo(tf.name)
 					if rem and rem > 0 then
 						tf.box:Show()
+						tf.stacks:SetText((type(count) == "number" and count > 1) and count or "")
 						tf.timer:SetText(string.format("%.0f", rem))
 						-- Set cooldown swipe (startTime, duration)
 						if duration and duration > 0 then
